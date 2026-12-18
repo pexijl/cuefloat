@@ -1,69 +1,210 @@
 use gpui::{
-    Context, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, Render,
-    SharedString, Styled, Window, div, prelude::FluentBuilder, px, rgba, transparent_black, white,
+    Context, CursorStyle, Entity, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder, px, relative, rgba, transparent_black, white,
 };
 
+use crate::platform::{self, ResizeEdge};
 use crate::ui::state::AppState;
 
 pub struct OverlayView {
     state: Entity<AppState>,
+    is_hovered: bool,
+    is_seeking: bool,
 }
 
 impl OverlayView {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        Self { state }
+        Self {
+            state,
+            is_hovered: false,
+            is_seeking: false,
+        }
+    }
+
+    fn seek_from_x(&self, x: f32, viewport_w: f32, dur_ms: u64, cx: &mut Context<Self>) {
+        if dur_ms == 0 {
+            return;
+        }
+        let bar_left_offset = 34.0_f32;
+        let bar_right_offset = 10.0_f32;
+        let bar_width = (viewport_w - bar_left_offset - bar_right_offset).max(40.0);
+        let local_x = (x - bar_left_offset).clamp(0.0, bar_width);
+        let ratio = local_x / bar_width;
+        let target_ms = (ratio as f64 * dur_ms as f64) as u64;
+        self.state.update(cx, |s, cx| s.seek_to(target_ms, cx));
+    }
+
+    fn compute_fit_font_size(text: &str, avail_w: f32, avail_h: f32) -> f32 {
+        const MAX_SIZE: f32 = 22.0;
+        const MIN_SIZE: f32 = 13.0;
+        const LINE_HEIGHT_RATIO: f32 = 1.32;
+
+        if text.trim().is_empty() {
+            return MAX_SIZE;
+        }
+
+        let para_units: Vec<f32> = text
+            .lines()
+            .map(|line| {
+                let units: f32 = line
+                    .chars()
+                    .map(|c| if c.is_ascii() { 0.56 } else { 1.0 })
+                    .sum();
+                units.max(1.0)
+            })
+            .collect();
+
+        let mut size = MAX_SIZE;
+        while size > MIN_SIZE {
+            let total_lines: f32 = para_units
+                .iter()
+                .map(|&units| ((units * size) / avail_w).ceil().max(1.0))
+                .sum();
+            if total_lines * (size * LINE_HEIGHT_RATIO) <= avail_h {
+                return size;
+            }
+            size -= 1.0;
+        }
+        MIN_SIZE
+    }
+
+    fn resize_handle(
+        id: &'static str,
+        cursor: CursorStyle,
+        edge: ResizeEdge,
+        hwnd: Option<isize>,
+    ) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(id)
+            .absolute()
+            .cursor(cursor)
+            .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
+                cx.stop_propagation();
+                if let Some(h) = hwnd {
+                    platform::start_resize(h, edge);
+                }
+            })
     }
 }
 
 impl Render for OverlayView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.read(cx);
         let is_locked = state.is_locked;
+        let is_playing = state.is_playing;
         let use_capsule_bg = state.use_capsule_bg;
+        let has_audio = state.has_audio;
         let active_sub = state.active_subtitle.clone();
         let has_text = !active_sub.is_empty();
+        let pos_ms = state.position_ms;
+        let dur_ms = state.duration_ms;
+        let hwnd = state.overlay_hwnd;
 
         // When locked and no subtitle at current timestamp, render completely invisible
         if is_locked && !has_text {
-            return div().size_full().bg(transparent_black());
+            return div().id("overlay-root").size_full().bg(transparent_black());
         }
 
         let display_text = if has_text {
             active_sub
+        } else if !has_audio {
+            SharedString::from("CueFloat · 右键选择音频开始播放")
         } else {
-            SharedString::from("CueFloat · 等待字幕（解锁态按住拖拽）")
+            SharedString::from(" ")
         };
 
         let capsule_bg = if use_capsule_bg {
             rgba(0x0f172acc)
+        } else if !is_locked && self.is_hovered {
+            rgba(0x0f172a55)
         } else {
             rgba(0x00000000)
         };
 
-        let border_color = if !is_locked && use_capsule_bg {
-            rgba(0xffffff33)
-        } else if !is_locked {
-            rgba(0x38bdf866)
+        let border_color = if !is_locked && self.is_hovered {
+            rgba(0x38bdf899)
+        } else if !is_locked && use_capsule_bg {
+            rgba(0xffffff26)
         } else {
             rgba(0x00000000)
         };
 
-        let hwnd = state.overlay_hwnd;
+        let progress_ratio = if dur_ms > 0 {
+            (pos_ms as f32 / dur_ms as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let viewport_size = window.viewport_size();
+        let viewport_w = f32::from(viewport_size.width).max(160.0);
+        let viewport_h = f32::from(viewport_size.height).max(48.0);
+        // Safe text area accounting for capsule padding + left/right side nav buttons + bottom bar
+        let text_avail_w = (viewport_w - 116.0).max(100.0);
+        let text_avail_h = (viewport_h - 32.0).max(20.0);
+        let font_size = Self::compute_fit_font_size(display_text.as_ref(), text_avail_w, text_avail_h);
+        // Left offset (10) + play button (16) + gap (8) = 34px left, 10px right
+        let bar_left_offset = 34.0_f32;
+        let bar_right_offset = 10.0_f32;
+        let bar_width = (viewport_w - bar_left_offset - bar_right_offset).max(40.0);
+        let filled_width = progress_ratio * bar_width;
+
+        let show_seek_bar =
+            !is_locked && (self.is_hovered || self.is_seeking) && has_audio && dur_ms > 0;
+        let show_side_nav = !is_locked && self.is_hovered && has_audio;
+        let menu_state = self.state.clone();
+        let play_state = self.state.clone();
+        let prev_state = self.state.clone();
+        let next_state = self.state.clone();
 
         div()
+            .id("overlay-root")
+            .relative()
             .size_full()
             .bg(transparent_black())
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(8.0))
+            .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
+                if this.is_hovered != *hovered {
+                    this.is_hovered = *hovered;
+                    cx.notify();
+                }
+            }))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                if this.is_seeking {
+                    if event.pressed_button == Some(MouseButton::Left) {
+                        let vw = f32::from(window.viewport_size().width).max(160.0);
+                        let dur = this.state.read(cx).duration_ms;
+                        this.seek_from_x(f32::from(event.position.x), vw, dur, cx);
+                    } else {
+                        this.is_seeking = false;
+                        cx.notify();
+                    }
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _event, _window, cx| {
+                    if this.is_seeking {
+                        this.is_seeking = false;
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _event, _window, cx| {
+                    if this.is_seeking {
+                        this.is_seeking = false;
+                        cx.notify();
+                    }
+                }),
+            )
             .child(
                 div()
-                    .id("overlay-drag-area")
-                    .w_full()
-                    .px(px(22.0))
-                    .py(px(12.0))
+                    .id("overlay-capsule")
+                    .relative()
+                    .size_full()
+                    .px(px(20.0))
+                    .py(px(10.0))
                     .rounded(px(14.0))
                     .bg(capsule_bg)
                     .border_1()
@@ -72,30 +213,291 @@ impl Render for OverlayView {
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(px(4.0))
                     .when(!is_locked, |el| {
                         el.on_mouse_down(MouseButton::Left, move |_event, window, _cx| {
-                            if let Some(hwnd) = hwnd {
-                                crate::platform::start_drag(hwnd);
+                            if let Some(h) = hwnd {
+                                platform::start_drag(h);
                             } else {
                                 window.start_window_move();
                             }
                         })
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            move |_event, _window, cx| {
+                                menu_state.update(cx, |s, _cx| s.request_context_menu());
+                            },
+                        )
                     })
                     .child(
                         div()
-                            .text_size(px(22.0))
+                            .w_full()
+                            .px(px(32.0))
+                            .overflow_hidden()
+                            .text_center()
+                            .line_height(relative(1.3))
+                            .text_size(px(font_size))
                             .text_color(white())
                             .child(display_text),
                     )
-                    .when(!is_locked && has_text, |el| {
+                    // Left/Right symmetric hover icon buttons for Prev / Next cue (no layout shift)
+                    .when(show_side_nav, |el| {
                         el.child(
                             div()
-                                .text_size(px(11.0))
-                                .text_color(rgba(0x94a3b8dd))
-                                .child("解锁态 · 按住拖拽定位"),
+                                .id("overlay-prev-cue")
+                                .absolute()
+                                .left(px(10.0))
+                                .top_0()
+                                .bottom_0()
+                                .flex()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .w(px(28.0))
+                                        .h(px(28.0))
+                                        .rounded(px(8.0))
+                                        .bg(rgba(0xffffff14))
+                                        .hover(|s| s.bg(rgba(0xffffff33)))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .text_size(px(18.0))
+                                        .text_color(rgba(0xf8fafcee))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            move |_event, _window, cx| {
+                                                cx.stop_propagation();
+                                                prev_state.update(cx, |s, cx| s.prev_cue(cx));
+                                            },
+                                        )
+                                        .child("‹"),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("overlay-next-cue")
+                                .absolute()
+                                .right(px(10.0))
+                                .top_0()
+                                .bottom_0()
+                                .flex()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .w(px(28.0))
+                                        .h(px(28.0))
+                                        .rounded(px(8.0))
+                                        .bg(rgba(0xffffff14))
+                                        .hover(|s| s.bg(rgba(0xffffff33)))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .text_size(px(18.0))
+                                        .text_color(rgba(0xf8fafcee))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            move |_event, _window, cx| {
+                                                cx.stop_propagation();
+                                                next_state.update(cx, |s, cx| s.next_cue(cx));
+                                            },
+                                        )
+                                        .child("›"),
+                                ),
+                        )
+                    })
+                    // Bottom hover bar: micro Play/Pause icon + ultra-thin clickable progress bar
+                    .when(show_seek_bar, |el| {
+                        let fill_color = if is_playing {
+                            rgba(0x38bdf8ff)
+                        } else {
+                            rgba(0x94a3b8cc)
+                        };
+                        el.child(
+                            div()
+                                .id("overlay-bottom-bar")
+                                .absolute()
+                                .bottom(px(2.0))
+                                .left(px(10.0))
+                                .right(px(10.0))
+                                .h(px(16.0))
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .id("overlay-play-toggle")
+                                        .w(px(16.0))
+                                        .h(px(16.0))
+                                        .rounded(px(4.0))
+                                        .hover(|s| s.bg(rgba(0xffffff26)))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .text_size(px(11.0))
+                                        .text_color(rgba(0xf8fafcee))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            move |_event, _window, cx| {
+                                                cx.stop_propagation();
+                                                play_state
+                                                    .update(cx, |s, cx| s.toggle_playing(cx));
+                                            },
+                                        )
+                                        .child(if is_playing { "⏸" } else { "▶" }),
+                                )
+                                .child(
+                                    div()
+                                        .id("overlay-seek-hit")
+                                        .flex_1()
+                                        .h(px(14.0))
+                                        .flex()
+                                        .items_center()
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                                                cx.stop_propagation();
+                                                this.is_seeking = true;
+                                                let vw = f32::from(window.viewport_size().width)
+                                                    .max(160.0);
+                                                let dur = this.state.read(cx).duration_ms;
+                                                this.seek_from_x(
+                                                    f32::from(event.position.x),
+                                                    vw,
+                                                    dur,
+                                                    cx,
+                                                );
+                                            }),
+                                        )
+                                        .child(
+                                            div()
+                                                .relative()
+                                                .w_full()
+                                                .h(px(3.0))
+                                                .rounded(px(2.0))
+                                                .bg(rgba(0xffffff33))
+                                                .child(
+                                                    div()
+                                                        .h_full()
+                                                        .w(px(filled_width))
+                                                        .rounded(px(2.0))
+                                                        .bg(fill_color),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .absolute()
+                                                        .top(px(-2.5))
+                                                        .left(px((filled_width - 4.0).max(0.0)))
+                                                        .w(px(8.0))
+                                                        .h(px(8.0))
+                                                        .rounded(px(4.0))
+                                                        .bg(white()),
+                                                ),
+                                        ),
+                                ),
                         )
                     }),
             )
+            // 8-direction resize handles flush with the visible capsule edge (unlocked only)
+            .when(!is_locked, |el| {
+                el.child(
+                    Self::resize_handle(
+                        "resize-top",
+                        CursorStyle::ResizeUpDown,
+                        ResizeEdge::Top,
+                        hwnd,
+                    )
+                    .top_0()
+                    .left(px(12.0))
+                    .right(px(12.0))
+                    .h(px(6.0)),
+                )
+                .child(
+                    Self::resize_handle(
+                        "resize-bottom",
+                        CursorStyle::ResizeUpDown,
+                        ResizeEdge::Bottom,
+                        hwnd,
+                    )
+                    .bottom_0()
+                    .left(px(12.0))
+                    .right(px(12.0))
+                    .h(px(6.0)),
+                )
+                .child(
+                    Self::resize_handle(
+                        "resize-left",
+                        CursorStyle::ResizeLeftRight,
+                        ResizeEdge::Left,
+                        hwnd,
+                    )
+                    .left_0()
+                    .top(px(12.0))
+                    .bottom(px(12.0))
+                    .w(px(6.0)),
+                )
+                .child(
+                    Self::resize_handle(
+                        "resize-right",
+                        CursorStyle::ResizeLeftRight,
+                        ResizeEdge::Right,
+                        hwnd,
+                    )
+                    .right_0()
+                    .top(px(12.0))
+                    .bottom(px(12.0))
+                    .w(px(6.0)),
+                )
+                .child(
+                    Self::resize_handle(
+                        "resize-tl",
+                        CursorStyle::ResizeUpLeftDownRight,
+                        ResizeEdge::TopLeft,
+                        hwnd,
+                    )
+                    .top_0()
+                    .left_0()
+                    .w(px(12.0))
+                    .h(px(12.0)),
+                )
+                .child(
+                    Self::resize_handle(
+                        "resize-tr",
+                        CursorStyle::ResizeUpRightDownLeft,
+                        ResizeEdge::TopRight,
+                        hwnd,
+                    )
+                    .top_0()
+                    .right_0()
+                    .w(px(12.0))
+                    .h(px(12.0)),
+                )
+                .child(
+                    Self::resize_handle(
+                        "resize-bl",
+                        CursorStyle::ResizeUpRightDownLeft,
+                        ResizeEdge::BottomLeft,
+                        hwnd,
+                    )
+                    .bottom_0()
+                    .left_0()
+                    .w(px(12.0))
+                    .h(px(12.0)),
+                )
+                .child(
+                    Self::resize_handle(
+                        "resize-br",
+                        CursorStyle::ResizeUpLeftDownRight,
+                        ResizeEdge::BottomRight,
+                        hwnd,
+                    )
+                    .bottom_0()
+                    .right_0()
+                    .w(px(12.0))
+                    .h(px(12.0)),
+                )
+            })
     }
 }

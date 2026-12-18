@@ -6,18 +6,18 @@ mod ui;
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext, Bounds, Point, Size, WindowBackgroundAppearance, WindowBounds, WindowKind,
-    WindowOptions, px,
+    App, AppContext, Bounds, Entity, Point, Size, WindowBackgroundAppearance, WindowBounds,
+    WindowKind, WindowOptions, px,
 };
 
-use crate::ui::main_window::MainView;
+use crate::platform::ContextMenuAction;
 use crate::ui::overlay_window::OverlayView;
 use crate::ui::state::AppState;
 
 #[cfg(target_os = "windows")]
 struct TrayHandles {
     _tray_icon: tray_icon::TrayIcon,
-    id_toggle_main: tray_icon::menu::MenuId,
+    id_open_audio: tray_icon::menu::MenuId,
     id_toggle_overlay: tray_icon::menu::MenuId,
     id_toggle_lock: tray_icon::menu::MenuId,
     id_quit: tray_icon::menu::MenuId,
@@ -28,18 +28,18 @@ fn init_system_tray() -> anyhow::Result<TrayHandles> {
     use tray_icon::menu::{Menu, MenuItem, PredefinedMenuItem};
     use tray_icon::{Icon, TrayIconBuilder};
 
-    let item_main = MenuItem::new("显示 / 隐藏主窗口", true, None);
+    let item_open = MenuItem::new("打开音频（自动配对字幕）...", true, None);
     let item_overlay = MenuItem::new("显示 / 隐藏悬浮条", true, None);
     let item_lock = MenuItem::new("锁定 / 解锁悬浮条", true, None);
     let item_quit = MenuItem::new("退出 CueFloat", true, None);
 
-    let id_toggle_main = item_main.id().clone();
+    let id_open_audio = item_open.id().clone();
     let id_toggle_overlay = item_overlay.id().clone();
     let id_toggle_lock = item_lock.id().clone();
     let id_quit = item_quit.id().clone();
 
     let menu = Menu::new();
-    menu.append(&item_main)?;
+    menu.append(&item_open)?;
     menu.append(&item_overlay)?;
     menu.append(&item_lock)?;
     menu.append(&PredefinedMenuItem::separator())?;
@@ -66,11 +66,43 @@ fn init_system_tray() -> anyhow::Result<TrayHandles> {
 
     Ok(TrayHandles {
         _tray_icon: tray_icon,
-        id_toggle_main,
+        id_open_audio,
         id_toggle_overlay,
         id_toggle_lock,
         id_quit,
     })
+}
+
+fn spawn_open_audio_dialog(state: Entity<AppState>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let file = rfd::AsyncFileDialog::new()
+            .add_filter("Audio", &["mp3", "flac", "wav", "ogg", "m4a", "aac"])
+            .pick_file()
+            .await;
+        if let Some(handle) = file {
+            let path = handle.path().to_path_buf();
+            cx.update(|cx| {
+                state.update(cx, |s, cx| s.load_audio(&path, cx));
+            });
+        }
+    })
+    .detach();
+}
+
+fn spawn_open_subtitle_dialog(state: Entity<AppState>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let file = rfd::AsyncFileDialog::new()
+            .add_filter("Subtitles", &["srt", "vtt", "lrc", "ass", "ssa"])
+            .pick_file()
+            .await;
+        if let Some(handle) = file {
+            let path = handle.path().to_path_buf();
+            cx.update(|cx| {
+                state.update(cx, |s, cx| s.load_subtitle(&path, cx));
+            });
+        }
+    })
+    .detach();
 }
 
 fn main() {
@@ -86,39 +118,16 @@ fn main() {
             }
         };
 
-        // 1. Open Main Control Window (hide to tray on close)
-        let main_bounds = Bounds::centered(None, Size::new(px(560.0), px(380.0)), cx);
-        let main_state = app_state.clone();
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(main_bounds)),
-                ..Default::default()
-            },
-            move |window, cx| {
-                if let Some(hwnd) = platform::extract_hwnd(window) {
-                    main_state.update(cx, |s, cx| s.set_main_hwnd(hwnd, cx));
-                }
-
-                let close_state = main_state.clone();
-                window.on_window_should_close(cx, move |_window, cx| {
-                    close_state.update(cx, |s, cx| s.set_main_visible(false, cx));
-                    false
-                });
-
-                cx.new(|cx| MainView::new(main_state.clone(), cx))
-            },
-        )
-        .detach();
-
-        // 2. Open Transparent Topmost Floating Subtitle Overlay
+        // Single-window architecture: Transparent Topmost Floating Subtitle Overlay
         let overlay_bounds = Bounds::new(
             Point::new(px(260.0), px(680.0)),
-            Size::new(px(860.0), px(108.0)),
+            Size::new(px(860.0), px(92.0)),
         );
         let overlay_state = app_state.clone();
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(overlay_bounds)),
+                window_min_size: Some(Size::new(px(260.0), px(56.0))),
                 titlebar: None,
                 focus: false,
                 show: true,
@@ -136,7 +145,7 @@ fn main() {
         )
         .detach();
 
-        // 3. Background ticker: poll system tray + sync subtitle clock every 33ms (~30Hz)
+        // Main loop ticker: poll tray + handle native right-click context menu + sync subtitles (~30Hz)
         let ticker_state = app_state.clone();
         cx.spawn(async move |cx| {
             loop {
@@ -144,12 +153,72 @@ fn main() {
                     .timer(Duration::from_millis(33))
                     .await;
 
+                // 1. Check if overlay requested a native Win32 context menu.
+                // Run TrackPopupMenu OUTSIDE cx.update() so no RefCell<App> borrow is held!
+                let pending_menu = cx.update(|cx| {
+                    ticker_state.update(cx, |s, _cx| s.take_pending_context_menu())
+                });
+                if let Some((hwnd, snapshot)) = pending_menu {
+                    if let Some(action) = platform::show_context_menu(hwnd, snapshot) {
+                        let should_quit = cx.update(|cx| match action {
+                            ContextMenuAction::OpenAudio => {
+                                spawn_open_audio_dialog(ticker_state.clone(), cx);
+                                false
+                            }
+                            ContextMenuAction::OpenSubtitle => {
+                                spawn_open_subtitle_dialog(ticker_state.clone(), cx);
+                                false
+                            }
+                            ContextMenuAction::TogglePlay => {
+                                ticker_state.update(cx, |s, cx| s.toggle_playing(cx));
+                                false
+                            }
+                            ContextMenuAction::PrevCue => {
+                                ticker_state.update(cx, |s, cx| s.prev_cue(cx));
+                                false
+                            }
+                            ContextMenuAction::NextCue => {
+                                ticker_state.update(cx, |s, cx| s.next_cue(cx));
+                                false
+                            }
+                            ContextMenuAction::VolumeUp => {
+                                ticker_state.update(cx, |s, cx| s.adjust_volume(0.1, cx));
+                                false
+                            }
+                            ContextMenuAction::VolumeDown => {
+                                ticker_state.update(cx, |s, cx| s.adjust_volume(-0.1, cx));
+                                false
+                            }
+                            ContextMenuAction::ToggleCapsuleBg => {
+                                ticker_state.update(cx, |s, cx| s.toggle_capsule_bg(cx));
+                                false
+                            }
+                            ContextMenuAction::LockOverlay => {
+                                ticker_state.update(cx, |s, cx| s.set_locked(true, cx));
+                                false
+                            }
+                            ContextMenuAction::HideOverlay => {
+                                ticker_state.update(cx, |s, cx| s.set_overlay_visible(false, cx));
+                                false
+                            }
+                            ContextMenuAction::Quit => {
+                                cx.quit();
+                                true
+                            }
+                        });
+                        if should_quit {
+                            return;
+                        }
+                    }
+                }
+
+                // 2. Poll system tray events
                 #[cfg(target_os = "windows")]
                 if let Some(ref tray) = tray_handles {
                     while let Ok(event) = tray_icon::menu::MenuEvent::receiver().try_recv() {
-                        if event.id == tray.id_toggle_main {
+                        if event.id == tray.id_open_audio {
                             cx.update(|cx| {
-                                ticker_state.update(cx, |s, cx| s.toggle_main_visible(cx));
+                                spawn_open_audio_dialog(ticker_state.clone(), cx);
                             });
                         } else if event.id == tray.id_toggle_overlay {
                             cx.update(|cx| {
@@ -173,19 +242,23 @@ fn main() {
                         } = event
                         {
                             cx.update(|cx| {
-                                ticker_state.update(cx, |s, cx| s.set_main_visible(true, cx));
+                                ticker_state.update(cx, |s, cx| {
+                                    s.set_overlay_visible(true, cx);
+                                    if s.is_locked {
+                                        s.set_locked(false, cx);
+                                    }
+                                });
                             });
                         }
                     }
                 }
 
+                // 3. Sync playback clock & subtitle
                 cx.update(|cx| {
                     ticker_state.update(cx, |s, cx| s.sync_tick(cx));
                 });
             }
         })
         .detach();
-
-        cx.activate(true);
     });
 }
