@@ -109,6 +109,23 @@ impl AudioEngine {
             .map_err(|_| anyhow!("Decoder thread exited"))
     }
 
+    /// Load audio for resume playback: stays paused and seeks to `start_ms`.
+    pub fn load_paused_at(&self, path: &Path, start_ms: u64) -> Result<()> {
+        let epoch = self.clock.bump_seek_epoch();
+        self.clock.reset_position(start_ms);
+        self.clock.set_duration_ms(0);
+        self.clock.set_playing(false);
+        self.cmd_tx
+            .send(AudioCommand::Load(path.to_path_buf(), epoch))
+            .map_err(|_| anyhow!("Decoder thread exited"))?;
+        if start_ms > 0 {
+            let seek_epoch = self.clock.bump_seek_epoch();
+            self.clock.reset_position(start_ms);
+            let _ = self.cmd_tx.send(AudioCommand::Seek(start_ms, seek_epoch));
+        }
+        Ok(())
+    }
+
     pub fn play(&self) {
         self.clock.set_playing(true);
     }

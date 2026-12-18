@@ -1,15 +1,20 @@
 use anyhow::Result;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::ffi::c_void;
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMNCRENDERINGPOLICY, DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY, DwmSetWindowAttribute,
 };
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITOR_DEFAULTTONULL, MONITORINFO,
+    MonitorFromPoint, MonitorFromRect,
+};
+use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW,
-    HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
-    HTTOPRIGHT, HWND_TOPMOST, MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW, SW_HIDE,
+    GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HTTOP,
+    HTTOPLEFT, HTTOPRIGHT, HWND_TOPMOST, MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW, SW_HIDE,
     SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, TPM_NONOTIFY, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, TrackPopupMenu, WM_NCLBUTTONDOWN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
@@ -233,5 +238,108 @@ pub fn show_context_menu(
             CMD_QUIT => Some(ContextMenuAction::Quit),
             _ => None,
         }
+    }
+}
+
+pub fn get_window_logical_bounds(raw_hwnd: isize) -> Option<(f32, f32, f32, f32)> {
+    let hwnd = to_hwnd(raw_hwnd);
+    unsafe {
+        let mut rect = RECT::default();
+        GetWindowRect(hwnd, &mut rect).ok()?;
+        let dpi = GetDpiForWindow(hwnd);
+        let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+        let x = rect.left as f32 / scale;
+        let y = rect.top as f32 / scale;
+        let w = (rect.right - rect.left) as f32 / scale;
+        let h = (rect.bottom - rect.top) as f32 / scale;
+        Some((x, y, w.max(260.0), h.max(56.0)))
+    }
+}
+
+fn primary_work_area_logical() -> (f32, f32, f32, f32) {
+    unsafe {
+        let hmon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let dpi = GetDpiForSystem();
+        let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+        if GetMonitorInfoW(hmon, &mut info).as_bool() {
+            let r = info.rcWork;
+            return (
+                r.left as f32 / scale,
+                r.top as f32 / scale,
+                (r.right - r.left) as f32 / scale,
+                (r.bottom - r.top) as f32 / scale,
+            );
+        }
+    }
+    (0.0, 0.0, 1920.0, 1040.0)
+}
+
+/// Ensure saved overlay coordinates fall inside an active monitor; otherwise reset to
+/// primary screen bottom-center safe area.
+pub fn clamp_overlay_bounds(x: f32, y: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
+    let w = w.max(260.0);
+    let h = h.max(56.0);
+
+    unsafe {
+        let dpi = GetDpiForSystem();
+        let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+        let phys_rect = RECT {
+            left: (x * scale) as i32,
+            top: (y * scale) as i32,
+            right: ((x + w) * scale) as i32,
+            bottom: ((y + h) * scale) as i32,
+        };
+        let hmon = MonitorFromRect(&phys_rect, MONITOR_DEFAULTTONULL);
+        if !hmon.is_invalid() {
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if GetMonitorInfoW(hmon, &mut info).as_bool() {
+                let r = info.rcWork;
+                let work_l = r.left as f32 / scale;
+                let work_t = r.top as f32 / scale;
+                let work_r = r.right as f32 / scale;
+                let work_b = r.bottom as f32 / scale;
+                // Keep at least 60px horizontally and 40px vertically inside work area
+                let clamped_x = x.clamp(work_l - w + 60.0, work_r - 60.0);
+                let clamped_y = y.clamp(work_t, (work_b - 40.0).max(work_t));
+                return (clamped_x, clamped_y, w, h);
+            }
+        }
+    }
+
+    let (work_l, work_t, work_w, work_h) = primary_work_area_logical();
+    let safe_w = w.min((work_w - 40.0).max(260.0));
+    let safe_h = h.min((work_h - 40.0).max(56.0));
+    let safe_x = work_l + (work_w - safe_w) * 0.5;
+    let safe_y = work_t + (work_h - safe_h - 48.0).max(20.0);
+    (safe_x, safe_y, safe_w, safe_h)
+}
+
+pub fn reset_overlay_position(raw_hwnd: isize) {
+    let hwnd = to_hwnd(raw_hwnd);
+    let (work_l, work_t, work_w, work_h) = primary_work_area_logical();
+    let w = 860.0_f32.min((work_w - 40.0).max(260.0));
+    let h = 92.0_f32;
+    let x = work_l + (work_w - w) * 0.5;
+    let y = work_t + (work_h - h - 48.0).max(20.0);
+
+    unsafe {
+        let dpi = GetDpiForWindow(hwnd);
+        let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            (x * scale) as i32,
+            (y * scale) as i32,
+            (w * scale) as i32,
+            (h * scale) as i32,
+            SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
     }
 }

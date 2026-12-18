@@ -69,3 +69,16 @@ pub fn start_resize(_hwnd: isize, _edge: ResizeEdge) {}
 pub fn show_context_menu(_hwnd: isize, _snapshot: ContextMenuSnapshot) -> Option<ContextMenuAction> {
     None
 }
+
+#[cfg(not(target_os = "windows"))]
+pub fn get_window_logical_bounds(_hwnd: isize) -> Option<(f32, f32, f32, f32)> {
+    None
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn clamp_overlay_bounds(x: f32, y: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
+    (x, y, w.max(260.0), h.max(56.0))
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn reset_overlay_position(_hwnd: isize) {}

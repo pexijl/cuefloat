@@ -7,19 +7,24 @@ edition = "2024"
 anyhow = "1.0"
 cpal = "0.18"
 crossbeam-channel = "0.5"
+directories = "6.0"
 gpui = "0.3.0"
 gpui_platform = "0.3.0"
 raw-window-handle = "0.6"
 rfd = "0.17"
 ringbuf = "0.4"
+serde = { version = "1.0", features = ["derive"] }
 subtitler = "2.15"
 symphonia = { version = "0.6", features = ["all"] }
+toml = "0.8"
 
 [target.'cfg(windows)'.dependencies]
 tray-icon = "0.21"
 windows = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }

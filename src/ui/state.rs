@@ -1,8 +1,9 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui::{Context, SharedString};
 
 use crate::audio::AudioEngine;
+use crate::config::{AppConfig, save_config};
 use crate::platform::{self, ContextMenuSnapshot};
 use crate::subtitle::loader::{find_matching_subtitle, load_subtitle_file};
 use crate::subtitle::sync::SyncCoordinator;
@@ -22,33 +23,114 @@ pub struct AppState {
     pub active_subtitle: SharedString,
     pub overlay_hwnd: Option<isize>,
     pub pending_context_menu: bool,
+    pub last_audio_path: Option<PathBuf>,
+    pub last_subtitle_path: Option<PathBuf>,
+    last_saved_config: AppConfig,
 }
 
 impl AppState {
-    pub fn new() -> Self {
+    pub fn from_config(cfg: AppConfig) -> Self {
         let audio = match AudioEngine::new() {
-            Ok(engine) => Some(engine),
+            Ok(engine) => {
+                engine.set_volume(cfg.volume);
+                Some(engine)
+            }
             Err(err) => {
                 eprintln!("Audio engine init failed: {err:#}");
                 None
             }
         };
 
-        Self {
+        let mut state = Self {
             audio,
             sync: SyncCoordinator::new(),
             has_audio: false,
             is_playing: false,
             is_locked: false,
             is_overlay_visible: true,
-            use_capsule_bg: true,
-            position_ms: 0,
+            use_capsule_bg: cfg.use_capsule_bg,
+            position_ms: cfg.last_position_ms,
             duration_ms: 0,
-            volume: 0.8,
+            volume: cfg.volume,
             active_cue_idx: None,
             active_subtitle: SharedString::from(""),
             overlay_hwnd: None,
             pending_context_menu: false,
+            last_audio_path: None,
+            last_subtitle_path: None,
+            last_saved_config: cfg.clone(),
+        };
+
+        // Resume previous audio & subtitle at last saved timestamp (paused on startup)
+        if let Some(ref audio_path) = cfg.last_audio_path {
+            if audio_path.is_file() {
+                if let Some(ref engine) = state.audio {
+                    if engine
+                        .load_paused_at(audio_path, cfg.last_position_ms)
+                        .is_ok()
+                    {
+                        state.has_audio = true;
+                        state.last_audio_path = Some(audio_path.clone());
+                        state.position_ms = cfg.last_position_ms;
+
+                        let sub_to_load = cfg
+                            .last_subtitle_path
+                            .as_ref()
+                            .filter(|p| p.is_file())
+                            .cloned()
+                            .or_else(|| find_matching_subtitle(audio_path));
+
+                        if let Some(sub_path) = sub_to_load {
+                            if let Ok(cues) = load_subtitle_file(&sub_path) {
+                                state.sync.set_cues(cues);
+                                state.last_subtitle_path = Some(sub_path);
+                                let (idx, text) = state.sync.query(state.position_ms);
+                                state.active_cue_idx = idx;
+                                state.active_subtitle =
+                                    SharedString::from(text.unwrap_or_default());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        state
+    }
+
+    pub fn build_config_snapshot(&self) -> AppConfig {
+        let (x, y, w, h) = self
+            .overlay_hwnd
+            .and_then(platform::get_window_logical_bounds)
+            .unwrap_or((
+                self.last_saved_config.window_x,
+                self.last_saved_config.window_y,
+                self.last_saved_config.window_width,
+                self.last_saved_config.window_height,
+            ));
+
+        AppConfig {
+            window_x: x.round(),
+            window_y: y.round(),
+            window_width: w.round().max(260.0),
+            window_height: h.round().max(56.0),
+            volume: (self.volume * 100.0).round() / 100.0,
+            use_capsule_bg: self.use_capsule_bg,
+            last_audio_path: self.last_audio_path.clone(),
+            last_subtitle_path: self.last_subtitle_path.clone(),
+            last_position_ms: self.position_ms,
+        }
+    }
+
+    /// Persist config if anything meaningful changed (or force-save on quit).
+    pub fn persist_config(&mut self, force: bool) {
+        let current = self.build_config_snapshot();
+        if force || current != self.last_saved_config {
+            if let Err(err) = save_config(&current) {
+                eprintln!("Failed to save config.toml: {err:#}");
+            } else {
+                self.last_saved_config = current;
+            }
         }
     }
 
@@ -60,11 +142,17 @@ impl AppState {
                     self.is_playing = true;
                     self.position_ms = 0;
                     self.duration_ms = engine.duration_ms();
+                    self.last_audio_path = Some(path.to_path_buf());
+                    self.last_subtitle_path = None;
+                    self.sync.set_cues(Vec::new());
+                    self.active_cue_idx = None;
+                    self.active_subtitle = SharedString::from("");
 
                     if let Some(sub_path) = find_matching_subtitle(path) {
                         self.load_subtitle(&sub_path, cx);
                         return;
                     }
+                    self.persist_config(false);
                 }
                 Err(err) => {
                     eprintln!("Audio load error: {err:#}");
@@ -78,9 +166,11 @@ impl AppState {
         match load_subtitle_file(path) {
             Ok(cues) => {
                 self.sync.set_cues(cues);
+                self.last_subtitle_path = Some(path.to_path_buf());
                 let (idx, text) = self.sync.query(self.position_ms);
                 self.active_cue_idx = idx;
                 self.active_subtitle = SharedString::from(text.unwrap_or_default());
+                self.persist_config(false);
             }
             Err(err) => {
                 eprintln!("Subtitle load error: {err:#}");
@@ -130,6 +220,7 @@ impl AppState {
         if let Some(ref engine) = self.audio {
             engine.set_volume(self.volume);
         }
+        self.persist_config(false);
         cx.notify();
     }
 
@@ -172,6 +263,14 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn reset_overlay_position(&mut self, cx: &mut Context<Self>) {
+        if let Some(hwnd) = self.overlay_hwnd {
+            platform::reset_overlay_position(hwnd);
+            self.set_overlay_visible(true, cx);
+            self.persist_config(false);
+        }
+    }
+
     pub fn set_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
         self.is_locked = locked;
         if let Some(hwnd) = self.overlay_hwnd {
@@ -202,6 +301,7 @@ impl AppState {
 
     pub fn toggle_capsule_bg(&mut self, cx: &mut Context<Self>) {
         self.use_capsule_bg = !self.use_capsule_bg;
+        self.persist_config(false);
         cx.notify();
     }
 

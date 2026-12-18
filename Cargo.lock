@@ -1131,13 +1131,16 @@ dependencies = [
  "anyhow",
  "cpal",
  "crossbeam-channel",
+ "directories",
  "gpui",
  "gpui_platform",
  "raw-window-handle",
  "rfd",
  "ringbuf",
+ "serde",
  "subtitler",
  "symphonia",
+ "toml 0.8.23",
  "tray-icon",
  "windows 0.61.3",
 ]
@@ -1192,6 +1195,15 @@ dependencies = [
  "const-oid",
  "crypto-common",
  "ctutils",
+]
+
+[[package]]
+name = "directories"
+version = "6.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "16f5094c54661b38d03bd7e50df373292118db60b585c08a411c6d840017fe7d"
+dependencies = [
+ "dirs-sys",
 ]
 
 [[package]]
