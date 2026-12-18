@@ -5,9 +5,15 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1.0"
+cpal = "0.18"
+crossbeam-channel = "0.5"
 gpui = "0.3.0"
 gpui_platform = "0.3.0"
 raw-window-handle = "0.6"
+rfd = "0.17"
+ringbuf = "0.4"
+subtitler = "2.15"
+symphonia = { version = "0.6", features = ["all"] }
 
 [target.'cfg(windows)'.dependencies]
 tray-icon = "0.21"

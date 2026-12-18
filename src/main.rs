@@ -1,4 +1,6 @@
+mod audio;
 mod platform;
+mod subtitle;
 mod ui;
 
 use std::time::Duration;
@@ -43,7 +45,6 @@ fn init_system_tray() -> anyhow::Result<TrayHandles> {
     menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&item_quit)?;
 
-    // Generate a crisp 16x16 blue-accent rounded-feel RGBA icon in memory
     let mut rgba = Vec::with_capacity(16 * 16 * 4);
     for y in 0..16 {
         for x in 0..16 {
@@ -86,7 +87,7 @@ fn main() {
         };
 
         // 1. Open Main Control Window (hide to tray on close)
-        let main_bounds = Bounds::centered(None, Size::new(px(560.0), px(300.0)), cx);
+        let main_bounds = Bounds::centered(None, Size::new(px(560.0), px(380.0)), cx);
         let main_state = app_state.clone();
         cx.open_window(
             WindowOptions {
@@ -112,7 +113,7 @@ fn main() {
         // 2. Open Transparent Topmost Floating Subtitle Overlay
         let overlay_bounds = Bounds::new(
             Point::new(px(260.0), px(680.0)),
-            Size::new(px(860.0), px(96.0)),
+            Size::new(px(860.0), px(108.0)),
         );
         let overlay_state = app_state.clone();
         cx.open_window(
@@ -135,15 +136,13 @@ fn main() {
         )
         .detach();
 
-        // 3. Background ticker: poll system tray every 50ms + advance mock subtitle every 2.5s
+        // 3. Background ticker: poll system tray + sync subtitle clock every 33ms (~30Hz)
         let ticker_state = app_state.clone();
         cx.spawn(async move |cx| {
-            let mut ticks: u32 = 0;
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(50))
+                    .timer(Duration::from_millis(33))
                     .await;
-                ticks = ticks.wrapping_add(1);
 
                 #[cfg(target_os = "windows")]
                 if let Some(ref tray) = tray_handles {
@@ -180,11 +179,9 @@ fn main() {
                     }
                 }
 
-                if ticks % 50 == 0 {
-                    cx.update(|cx| {
-                        ticker_state.update(cx, |s, cx| s.advance_cue(cx));
-                    });
-                }
+                cx.update(|cx| {
+                    ticker_state.update(cx, |s, cx| s.sync_tick(cx));
+                });
             }
         })
         .detach();

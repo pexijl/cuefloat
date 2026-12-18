@@ -1,9 +1,11 @@
 use gpui::{
-    Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement,
-    Styled, Window, div, px, rgb, rgba, white,
+    Context, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, Render,
+    StatefulInteractiveElement, Styled, Window, div, px, rgb, rgba, white,
 };
 
-use crate::ui::state::AppState;
+use crate::ui::state::{AppState, format_time_ms};
+
+const PROGRESS_BAR_WIDTH: f32 = 520.0;
 
 pub struct MainView {
     state: Entity<AppState>,
@@ -17,7 +19,7 @@ impl MainView {
 
     fn action_button(
         id: &'static str,
-        label: &'static str,
+        label: impl Into<gpui::SharedString>,
         active: bool,
         on_click: impl Fn(&mut AppState, &mut Context<AppState>) + 'static,
         state: Entity<AppState>,
@@ -35,8 +37,8 @@ impl MainView {
 
         div()
             .id(id)
-            .px(px(14.0))
-            .py(px(10.0))
+            .px(px(12.0))
+            .py(px(8.0))
             .rounded(px(8.0))
             .bg(bg)
             .hover(move |style| style.bg(hover_bg))
@@ -46,7 +48,7 @@ impl MainView {
             .on_click(move |_event, _window, cx| {
                 state.update(cx, |s, cx| on_click(s, cx));
             })
-            .child(label)
+            .child(label.into())
     }
 }
 
@@ -57,8 +59,24 @@ impl Render for MainView {
         let is_locked = state_ref.is_locked;
         let is_visible = state_ref.is_overlay_visible;
         let use_capsule = state_ref.use_capsule_bg;
-        let subtitle = state_ref.current_subtitle();
-        let hwnd_ready = state_ref.overlay_hwnd.is_some();
+        let audio_name = state_ref.audio_name.clone();
+        let subtitle_name = state_ref.subtitle_name.clone();
+        let status_msg = state_ref.status_message.clone();
+        let active_sub = state_ref.active_subtitle.clone();
+        let pos_ms = state_ref.position_ms;
+        let dur_ms = state_ref.duration_ms;
+        let vol_pct = (state_ref.volume * 100.0).round() as u32;
+
+        let progress_ratio = if dur_ms > 0 {
+            (pos_ms as f32 / dur_ms as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let filled_width = progress_ratio * PROGRESS_BAR_WIDTH;
+
+        let open_audio_state = self.state.clone();
+        let open_sub_state = self.state.clone();
+        let seek_state = self.state.clone();
 
         div()
             .size_full()
@@ -67,56 +85,209 @@ impl Render for MainView {
             .p(px(20.0))
             .flex()
             .flex_col()
-            .gap(px(16.0))
+            .gap(px(14.0))
+            // Header & file status
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
-                    .child(div().text_size(px(20.0)).child("CueFloat · 最小骨架验证面板"))
+                    .child(div().text_size(px(20.0)).child("CueFloat"))
                     .child(
                         div()
                             .text_size(px(12.0))
                             .text_color(rgba(0x94a3b8ff))
-                            .child(if hwnd_ready {
-                                "Win32 HWND 已挂载（置顶 / 无任务栏 / 无焦点）"
-                            } else {
-                                "等待悬浮窗 HWND 初始化..."
-                            }),
+                            .child(format!("音频: {audio_name}  |  字幕: {subtitle_name}")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(rgba(0x38bdf8ff))
+                            .child(status_msg),
                     ),
             )
+            // File pickers
             .child(
                 div()
-                    .p(px(12.0))
-                    .rounded(px(8.0))
-                    .bg(rgb(0x1e293b))
+                    .flex()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .id("btn-open-audio")
+                            .px(px(12.0))
+                            .py(px(8.0))
+                            .rounded(px(8.0))
+                            .bg(rgb(0x0284c7))
+                            .hover(|s| s.bg(rgb(0x0369a1)))
+                            .text_size(px(13.0))
+                            .cursor_pointer()
+                            .on_click(move |_event, _window, cx| {
+                                let st = open_audio_state.clone();
+                                cx.spawn(async move |cx| {
+                                    let file = rfd::AsyncFileDialog::new()
+                                        .add_filter(
+                                            "Audio",
+                                            &["mp3", "flac", "wav", "ogg", "m4a", "aac"],
+                                        )
+                                        .pick_file()
+                                        .await;
+                                    if let Some(handle) = file {
+                                        let path = handle.path().to_path_buf();
+                                        cx.update(|cx| {
+                                            st.update(cx, |s, cx| s.load_audio(&path, cx));
+                                        });
+                                    }
+                                })
+                                .detach();
+                            })
+                            .child("打开音频（自动配对字幕）"),
+                    )
+                    .child(
+                        div()
+                            .id("btn-open-sub")
+                            .px(px(12.0))
+                            .py(px(8.0))
+                            .rounded(px(8.0))
+                            .bg(rgb(0x334155))
+                            .hover(|s| s.bg(rgb(0x475569)))
+                            .text_size(px(13.0))
+                            .cursor_pointer()
+                            .on_click(move |_event, _window, cx| {
+                                let st = open_sub_state.clone();
+                                cx.spawn(async move |cx| {
+                                    let file = rfd::AsyncFileDialog::new()
+                                        .add_filter(
+                                            "Subtitles",
+                                            &["srt", "vtt", "lrc", "ass", "ssa"],
+                                        )
+                                        .pick_file()
+                                        .await;
+                                    if let Some(handle) = file {
+                                        let path = handle.path().to_path_buf();
+                                        cx.update(|cx| {
+                                            st.update(cx, |s, cx| s.load_subtitle(&path, cx));
+                                        });
+                                    }
+                                })
+                                .detach();
+                            })
+                            .child("打开字幕文件"),
+                    ),
+            )
+            // Progress bar & time
+            .child(
+                div()
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
                     .child(
                         div()
+                            .id("progress-bar")
+                            .w(px(PROGRESS_BAR_WIDTH))
+                            .h(px(12.0))
+                            .rounded(px(6.0))
+                            .bg(rgb(0x1e293b))
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, move |event, _window, cx| {
+                                if dur_ms > 0 {
+                                    // MainView has 20px left padding
+                                    let local_x = (f32::from(event.position.x) - 20.0)
+                                        .clamp(0.0, PROGRESS_BAR_WIDTH);
+                                    let ratio = local_x / PROGRESS_BAR_WIDTH;
+                                    let target_ms = (ratio as f64 * dur_ms as f64) as u64;
+                                    seek_state.update(cx, |s, cx| s.seek_to(target_ms, cx));
+                                }
+                            })
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(px(filled_width))
+                                    .rounded(px(6.0))
+                                    .bg(rgb(0x38bdf8)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(PROGRESS_BAR_WIDTH))
+                            .flex()
+                            .justify_between()
                             .text_size(px(11.0))
                             .text_color(rgba(0x94a3b8ff))
-                            .child("当前模拟字幕预览"),
-                    )
-                    .child(div().text_size(px(14.0)).child(subtitle)),
+                            .child(format_time_ms(pos_ms))
+                            .child(format_time_ms(dur_ms)),
+                    ),
             )
+            // Playback + cue navigation + volume
             .child(
                 div()
                     .flex()
                     .flex_wrap()
-                    .gap(px(10.0))
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(Self::action_button(
+                        "btn-prev-cue",
+                        "上一句",
+                        false,
+                        |s, cx| s.prev_cue(cx),
+                        self.state.clone(),
+                    ))
                     .child(Self::action_button(
                         "btn-play",
-                        if is_playing {
-                            "暂停模拟字幕"
-                        } else {
-                            "继续模拟字幕"
-                        },
+                        if is_playing { "暂停" } else { "播放" },
                         is_playing,
                         |s, cx| s.toggle_playing(cx),
                         self.state.clone(),
                     ))
+                    .child(Self::action_button(
+                        "btn-next-cue",
+                        "下一句",
+                        false,
+                        |s, cx| s.next_cue(cx),
+                        self.state.clone(),
+                    ))
+                    .child(Self::action_button(
+                        "btn-vol-down",
+                        "音量 -",
+                        false,
+                        |s, cx| s.adjust_volume(-0.1, cx),
+                        self.state.clone(),
+                    ))
+                    .child(
+                        div()
+                            .px(px(8.0))
+                            .text_size(px(12.0))
+                            .text_color(rgba(0xcbd5e1ff))
+                            .child(format!("{vol_pct}%")),
+                    )
+                    .child(Self::action_button(
+                        "btn-vol-up",
+                        "音量 +",
+                        false,
+                        |s, cx| s.adjust_volume(0.1, cx),
+                        self.state.clone(),
+                    )),
+            )
+            // Current subtitle preview
+            .child(
+                div()
+                    .p(px(10.0))
+                    .rounded(px(8.0))
+                    .bg(rgb(0x1e293b))
+                    .min_h(px(46.0))
+                    .flex()
+                    .items_center()
+                    .child(div().text_size(px(13.0)).child(if active_sub.is_empty() {
+                        gpui::SharedString::from("（当前时间点无字幕）")
+                    } else {
+                        active_sub
+                    })),
+            )
+            // Overlay controls
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.0))
                     .child(Self::action_button(
                         "btn-lock",
                         if is_locked {
@@ -142,9 +313,9 @@ impl Render for MainView {
                     .child(Self::action_button(
                         "btn-bg",
                         if use_capsule {
-                            "切换为纯透明背景"
+                            "切换纯透明背景"
                         } else {
-                            "切换为半透明胶囊背景"
+                            "切换胶囊背景"
                         },
                         use_capsule,
                         |s, cx| s.toggle_capsule_bg(cx),

@@ -1,6 +1,6 @@
 use gpui::{
-    Context, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, Styled,
-    Window, div, prelude::FluentBuilder, px, rgba, transparent_black, white,
+    Context, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, Render,
+    SharedString, Styled, Window, div, prelude::FluentBuilder, px, rgba, transparent_black, white,
 };
 
 use crate::ui::state::AppState;
@@ -19,9 +19,21 @@ impl OverlayView {
 impl Render for OverlayView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.read(cx);
-        let subtitle = state.current_subtitle();
         let is_locked = state.is_locked;
         let use_capsule_bg = state.use_capsule_bg;
+        let active_sub = state.active_subtitle.clone();
+        let has_text = !active_sub.is_empty();
+
+        // When locked and no subtitle at current timestamp, render completely invisible
+        if is_locked && !has_text {
+            return div().size_full().bg(transparent_black());
+        }
+
+        let display_text = if has_text {
+            active_sub
+        } else {
+            SharedString::from("CueFloat · 等待字幕（解锁态按住拖拽）")
+        };
 
         let capsule_bg = if use_capsule_bg {
             rgba(0x0f172acc)
@@ -36,6 +48,8 @@ impl Render for OverlayView {
         } else {
             rgba(0x00000000)
         };
+
+        let hwnd = state.overlay_hwnd;
 
         div()
             .size_full()
@@ -60,7 +74,6 @@ impl Render for OverlayView {
                     .justify_center()
                     .gap(px(4.0))
                     .when(!is_locked, |el| {
-                        let hwnd = state.overlay_hwnd;
                         el.on_mouse_down(MouseButton::Left, move |_event, window, _cx| {
                             if let Some(hwnd) = hwnd {
                                 crate::platform::start_drag(hwnd);
@@ -73,9 +86,9 @@ impl Render for OverlayView {
                         div()
                             .text_size(px(22.0))
                             .text_color(white())
-                            .child(subtitle),
+                            .child(display_text),
                     )
-                    .when(!is_locked, |el| {
+                    .when(!is_locked && has_text, |el| {
                         el.child(
                             div()
                                 .text_size(px(11.0))
