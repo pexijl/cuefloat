@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -25,18 +26,21 @@ jobs:
       - name: Build release binary
         run: cargo build --release
 
-      - name: Package portable zip
+      - name: Package portable exe and zip
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          $stage = "cuefloat-$tag-windows-x86_64"
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item "target/release/cuefloat.exe" "$stage/"
-          Copy-Item "README.md", "README_zh.md", "LICENSE" "$stage/"
-          Compress-Archive -Path "$stage/*" -DestinationPath "$stage.zip" -Force
+          $base = "cuefloat-$tag-windows-x86_64"
+          Copy-Item "target/release/cuefloat.exe" "$base.exe"
+          New-Item -ItemType Directory -Force -Path $base | Out-Null
+          Copy-Item "target/release/cuefloat.exe" "$base/"
+          Copy-Item "README.md", "README_zh.md", "LICENSE" "$base/"
+          Compress-Archive -Path "$base/*" -DestinationPath "$base.zip" -Force
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: cuefloat-${{ github.ref_name }}-windows-x86_64.zip
+          files: |
+            cuefloat-${{ github.ref_name }}-windows-x86_64.exe
+            cuefloat-${{ github.ref_name }}-windows-x86_64.zip
           generate_release_notes: true
