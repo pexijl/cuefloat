@@ -36,13 +36,13 @@ impl OverlayView {
         self.state.update(cx, |s, cx| s.seek_to(target_ms, cx));
     }
 
-    fn compute_fit_font_size(text: &str, avail_w: f32, avail_h: f32) -> f32 {
-        const MAX_SIZE: f32 = 22.0;
+    fn compute_fit_font_size(text: &str, max_size: f32, avail_w: f32, avail_h: f32) -> f32 {
         const MIN_SIZE: f32 = 13.0;
         const LINE_HEIGHT_RATIO: f32 = 1.32;
+        let max_size = max_size.clamp(MIN_SIZE, 42.0);
 
         if text.trim().is_empty() {
-            return MAX_SIZE;
+            return max_size;
         }
 
         let para_units: Vec<f32> = text
@@ -56,7 +56,7 @@ impl OverlayView {
             })
             .collect();
 
-        let mut size = MAX_SIZE;
+        let mut size = max_size;
         while size > MIN_SIZE {
             let total_lines: f32 = para_units
                 .iter()
@@ -94,7 +94,10 @@ impl Render for OverlayView {
         let state = self.state.read(cx);
         let is_locked = state.is_locked;
         let is_playing = state.is_playing;
-        let use_capsule_bg = state.use_capsule_bg;
+        let bg_opacity = state.bg_opacity;
+        let target_font_size = state.font_size;
+        let font_family = state.font_family.clone();
+        let text_shadow = state.text_shadow;
         let has_audio = state.has_audio;
         let active_sub = state.active_subtitle.clone();
         let has_text = !active_sub.is_empty();
@@ -115,17 +118,19 @@ impl Render for OverlayView {
             SharedString::from(" ")
         };
 
-        let capsule_bg = if use_capsule_bg {
-            rgba(0x0f172acc)
+        let effective_opacity = if bg_opacity > 0.01 {
+            bg_opacity
         } else if !is_locked && self.is_hovered {
-            rgba(0x0f172a55)
+            0.35
         } else {
-            rgba(0x00000000)
+            0.0
         };
+        let alpha_byte = (effective_opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+        let capsule_bg = rgba(0x0f172a00 | alpha_byte);
 
         let border_color = if !is_locked && self.is_hovered {
             rgba(0x38bdf899)
-        } else if !is_locked && use_capsule_bg {
+        } else if !is_locked && bg_opacity > 0.01 {
             rgba(0xffffff26)
         } else {
             rgba(0x00000000)
@@ -142,7 +147,12 @@ impl Render for OverlayView {
         // Safe text area accounting for capsule padding + left/right side nav buttons + bottom bar
         let text_avail_w = (viewport_w - 116.0).max(100.0);
         let text_avail_h = (viewport_h - 32.0).max(20.0);
-        let font_size = Self::compute_fit_font_size(display_text.as_ref(), text_avail_w, text_avail_h);
+        let font_size = Self::compute_fit_font_size(
+            display_text.as_ref(),
+            target_font_size,
+            text_avail_w,
+            text_avail_h,
+        );
         // Left offset (10) + play button (16) + gap (8) = 34px left, 10px right
         let bar_left_offset = 34.0_f32;
         let bar_right_offset = 10.0_f32;
@@ -230,14 +240,28 @@ impl Render for OverlayView {
                     })
                     .child(
                         div()
+                            .relative()
                             .w_full()
                             .px(px(32.0))
                             .overflow_hidden()
                             .text_center()
                             .line_height(relative(1.3))
                             .text_size(px(font_size))
-                            .text_color(white())
-                            .child(display_text),
+                            .when(!font_family.is_empty(), |el| {
+                                el.font_family(font_family.clone())
+                            })
+                            .when(text_shadow, |el| {
+                                el.child(
+                                    div()
+                                        .absolute()
+                                        .top(px(1.5))
+                                        .left(px(33.5))
+                                        .right(px(30.5))
+                                        .text_color(rgba(0x000000d8))
+                                        .child(display_text.clone()),
+                                )
+                            })
+                            .child(div().relative().text_color(white()).child(display_text)),
                     )
                     // Left/Right symmetric hover icon buttons for Prev / Next cue (no layout shift)
                     .when(show_side_nav, |el| {

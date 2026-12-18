@@ -15,7 +15,10 @@ pub struct AppState {
     pub is_playing: bool,
     pub is_locked: bool,
     pub is_overlay_visible: bool,
-    pub use_capsule_bg: bool,
+    pub bg_opacity: f32,
+    pub font_size: f32,
+    pub font_family: SharedString,
+    pub text_shadow: bool,
     pub position_ms: u64,
     pub duration_ms: u64,
     pub volume: f32,
@@ -41,14 +44,26 @@ impl AppState {
             }
         };
 
+        let mut sync = SyncCoordinator::new();
+        sync.set_offset_ms(cfg.subtitle_offset_ms);
+
+        let bg_opacity = if cfg.use_capsule_bg {
+            cfg.bg_opacity
+        } else {
+            0.0
+        };
+
         let mut state = Self {
             audio,
-            sync: SyncCoordinator::new(),
+            sync,
             has_audio: false,
             is_playing: false,
             is_locked: false,
             is_overlay_visible: true,
-            use_capsule_bg: cfg.use_capsule_bg,
+            bg_opacity,
+            font_size: cfg.font_size,
+            font_family: SharedString::from(cfg.font_family.clone()),
+            text_shadow: cfg.text_shadow,
             position_ms: cfg.last_position_ms,
             duration_ms: 0,
             volume: cfg.volume,
@@ -115,7 +130,12 @@ impl AppState {
             window_width: w.round().max(260.0),
             window_height: h.round().max(56.0),
             volume: (self.volume * 100.0).round() / 100.0,
-            use_capsule_bg: self.use_capsule_bg,
+            use_capsule_bg: self.bg_opacity > 0.01,
+            bg_opacity: (self.bg_opacity * 100.0).round() / 100.0,
+            font_size: self.font_size.round().clamp(14.0, 42.0),
+            font_family: self.font_family.to_string(),
+            text_shadow: self.text_shadow,
+            subtitle_offset_ms: self.sync.offset_ms(),
             last_audio_path: self.last_audio_path.clone(),
             last_subtitle_path: self.last_subtitle_path.clone(),
             last_position_ms: self.position_ms,
@@ -299,8 +319,46 @@ impl AppState {
         self.set_overlay_visible(!self.is_overlay_visible, cx);
     }
 
-    pub fn toggle_capsule_bg(&mut self, cx: &mut Context<Self>) {
-        self.use_capsule_bg = !self.use_capsule_bg;
+    pub fn adjust_offset_ms(&mut self, delta_ms: i64, cx: &mut Context<Self>) {
+        let next = self.sync.offset_ms().saturating_add(delta_ms);
+        self.set_offset_ms(next, cx);
+    }
+
+    pub fn set_offset_ms(&mut self, offset_ms: i64, cx: &mut Context<Self>) {
+        self.sync.set_offset_ms(offset_ms);
+        let (idx, text) = self.sync.query(self.position_ms);
+        self.active_cue_idx = idx;
+        self.active_subtitle = SharedString::from(text.unwrap_or_default());
+        self.persist_config(false);
+        cx.notify();
+    }
+
+    pub fn adjust_font_size(&mut self, delta: f32, cx: &mut Context<Self>) {
+        self.font_size = (self.font_size + delta).clamp(14.0, 42.0);
+        self.persist_config(false);
+        cx.notify();
+    }
+
+    pub fn set_font_size(&mut self, size: f32, cx: &mut Context<Self>) {
+        self.font_size = size.clamp(14.0, 42.0);
+        self.persist_config(false);
+        cx.notify();
+    }
+
+    pub fn set_font_family(&mut self, family: &'static str, cx: &mut Context<Self>) {
+        self.font_family = SharedString::from(family);
+        self.persist_config(false);
+        cx.notify();
+    }
+
+    pub fn toggle_text_shadow(&mut self, cx: &mut Context<Self>) {
+        self.text_shadow = !self.text_shadow;
+        self.persist_config(false);
+        cx.notify();
+    }
+
+    pub fn set_bg_opacity(&mut self, opacity: f32, cx: &mut Context<Self>) {
+        self.bg_opacity = opacity.clamp(0.0, 1.0);
         self.persist_config(false);
         cx.notify();
     }
@@ -321,7 +379,11 @@ impl AppState {
                 has_audio: self.has_audio,
                 is_playing: self.is_playing,
                 volume_pct: (self.volume * 100.0).round() as u32,
-                use_capsule_bg: self.use_capsule_bg,
+                subtitle_offset_ms: self.sync.offset_ms(),
+                font_size: self.font_size,
+                font_family: self.font_family.to_string(),
+                text_shadow: self.text_shadow,
+                bg_opacity: self.bg_opacity,
             },
         ))
     }

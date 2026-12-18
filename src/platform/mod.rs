@@ -10,7 +10,7 @@ pub enum ResizeEdge {
     BottomRight,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ContextMenuAction {
     OpenAudio,
     OpenSubtitle,
@@ -19,18 +19,28 @@ pub enum ContextMenuAction {
     NextCue,
     VolumeUp,
     VolumeDown,
-    ToggleCapsuleBg,
+    OffsetDelta(i64),
+    OffsetReset,
+    FontSizeDelta(f32),
+    FontSizeReset,
+    SetFontFamily(&'static str),
+    ToggleTextShadow,
+    SetBgOpacity(f32),
     LockOverlay,
     HideOverlay,
     Quit,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ContextMenuSnapshot {
     pub has_audio: bool,
     pub is_playing: bool,
     pub volume_pct: u32,
-    pub use_capsule_bg: bool,
+    pub subtitle_offset_ms: i64,
+    pub font_size: f32,
+    pub font_family: String,
+    pub text_shadow: bool,
+    pub bg_opacity: f32,
 }
 
 #[cfg(target_os = "windows")]

@@ -13,6 +13,11 @@ pub struct AppConfig {
     pub window_height: f32,
     pub volume: f32,
     pub use_capsule_bg: bool,
+    pub bg_opacity: f32,
+    pub font_size: f32,
+    pub font_family: String,
+    pub text_shadow: bool,
+    pub subtitle_offset_ms: i64,
     pub last_audio_path: Option<PathBuf>,
     pub last_subtitle_path: Option<PathBuf>,
     pub last_position_ms: u64,
@@ -27,6 +32,11 @@ impl Default for AppConfig {
             window_height: 92.0,
             volume: 0.8,
             use_capsule_bg: true,
+            bg_opacity: 0.8,
+            font_size: 22.0,
+            font_family: String::new(),
+            text_shadow: true,
+            subtitle_offset_ms: 0,
             last_audio_path: None,
             last_subtitle_path: None,
             last_position_ms: 0,
@@ -50,6 +60,8 @@ pub fn load_config() -> AppConfig {
             cfg.window_width = cfg.window_width.max(260.0);
             cfg.window_height = cfg.window_height.max(56.0);
             cfg.volume = cfg.volume.clamp(0.0, 1.0);
+            cfg.bg_opacity = cfg.bg_opacity.clamp(0.0, 1.0);
+            cfg.font_size = cfg.font_size.clamp(14.0, 42.0);
             cfg
         }
         Err(err) => {

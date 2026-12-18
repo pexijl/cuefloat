@@ -20,6 +20,15 @@ impl SyncCoordinator {
         self.last_idx = None;
     }
 
+    pub fn set_offset_ms(&mut self, offset_ms: i64) {
+        self.offset_ms = offset_ms;
+        self.last_idx = None;
+    }
+
+    pub fn offset_ms(&self) -> i64 {
+        self.offset_ms
+    }
+
     pub fn is_empty(&self) -> bool {
         self.cues.is_empty()
     }
@@ -34,7 +43,7 @@ impl SyncCoordinator {
             return (None, None);
         }
 
-        let effective_ms = (position_ms as i64 + self.offset_ms).max(0) as u64;
+        let effective_ms = (position_ms as i64 - self.offset_ms).max(0) as u64;
 
         // O(1) fast path: check cached index or next index
         if let Some(idx) = self.last_idx {
@@ -95,12 +104,13 @@ impl SyncCoordinator {
         if self.cues.is_empty() {
             return None;
         }
-        let effective_ms = (position_ms as i64 + self.offset_ms).max(0) as u64;
+        let effective_ms = (position_ms as i64 - self.offset_ms).max(0) as u64;
         // Find first cue whose start_ms >= effective_ms.saturating_sub(600)
         let threshold = effective_ms.saturating_sub(600);
         let idx = self.cues.partition_point(|c| c.start_ms < threshold);
         let target_idx = idx.saturating_sub(1);
-        Some(self.cues[target_idx].start_ms.saturating_sub(50))
+        let audio_ms = (self.cues[target_idx].start_ms as i64 + self.offset_ms - 50).max(0) as u64;
+        Some(audio_ms)
     }
 
     /// Find next cue's start_ms (with -50ms lead-in) relative to `position_ms`.
@@ -108,10 +118,10 @@ impl SyncCoordinator {
         if self.cues.is_empty() {
             return None;
         }
-        let effective_ms = (position_ms as i64 + self.offset_ms).max(0) as u64;
+        let effective_ms = (position_ms as i64 - self.offset_ms).max(0) as u64;
         let idx = self.cues.partition_point(|c| c.start_ms <= effective_ms + 50);
         self.cues
             .get(idx)
-            .map(|c| c.start_ms.saturating_sub(50))
+            .map(|c| (c.start_ms as i64 + self.offset_ms - 50).max(0) as u64)
     }
 }

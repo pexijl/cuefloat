@@ -204,8 +204,32 @@ fn main() {
                                 ticker_state.update(cx, |s, cx| s.adjust_volume(-0.1, cx));
                                 false
                             }
-                            ContextMenuAction::ToggleCapsuleBg => {
-                                ticker_state.update(cx, |s, cx| s.toggle_capsule_bg(cx));
+                            ContextMenuAction::OffsetDelta(delta) => {
+                                ticker_state.update(cx, |s, cx| s.adjust_offset_ms(delta, cx));
+                                false
+                            }
+                            ContextMenuAction::OffsetReset => {
+                                ticker_state.update(cx, |s, cx| s.set_offset_ms(0, cx));
+                                false
+                            }
+                            ContextMenuAction::FontSizeDelta(delta) => {
+                                ticker_state.update(cx, |s, cx| s.adjust_font_size(delta, cx));
+                                false
+                            }
+                            ContextMenuAction::FontSizeReset => {
+                                ticker_state.update(cx, |s, cx| s.set_font_size(22.0, cx));
+                                false
+                            }
+                            ContextMenuAction::SetFontFamily(family) => {
+                                ticker_state.update(cx, |s, cx| s.set_font_family(family, cx));
+                                false
+                            }
+                            ContextMenuAction::ToggleTextShadow => {
+                                ticker_state.update(cx, |s, cx| s.toggle_text_shadow(cx));
+                                false
+                            }
+                            ContextMenuAction::SetBgOpacity(opacity) => {
+                                ticker_state.update(cx, |s, cx| s.set_bg_opacity(opacity, cx));
                                 false
                             }
                             ContextMenuAction::LockOverlay => {

@@ -14,11 +14,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW,
     GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HTTOP,
-    HTTOPLEFT, HTTOPRIGHT, HWND_TOPMOST, MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW, SW_HIDE,
-    SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, TPM_NONOTIFY, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenu, WM_NCLBUTTONDOWN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TRANSPARENT,
+    HTTOPLEFT, HTTOPRIGHT, HWND_TOPMOST, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
+    PostMessageW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, TPM_NONOTIFY,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_NCLBUTTONDOWN, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 use windows::core::PCWSTR;
 
@@ -150,64 +150,137 @@ pub fn show_context_menu(
     const CMD_NEXT_CUE: usize = 1005;
     const CMD_VOL_UP: usize = 1006;
     const CMD_VOL_DOWN: usize = 1007;
-    const CMD_TOGGLE_BG: usize = 1008;
     const CMD_LOCK: usize = 1009;
     const CMD_HIDE: usize = 1010;
     const CMD_QUIT: usize = 1011;
+
+    // Offset submenu
+    const CMD_OFFSET_M500: usize = 1101;
+    const CMD_OFFSET_M100: usize = 1102;
+    const CMD_OFFSET_P100: usize = 1103;
+    const CMD_OFFSET_P500: usize = 1104;
+    const CMD_OFFSET_RESET: usize = 1105;
+
+    // Style submenu
+    const CMD_FONT_UP: usize = 1201;
+    const CMD_FONT_DOWN: usize = 1202;
+    const CMD_FONT_RESET: usize = 1203;
+    const CMD_FONT_DEFAULT: usize = 1210;
+    const CMD_FONT_YAHEI: usize = 1211;
+    const CMD_FONT_SIMHEI: usize = 1212;
+    const CMD_FONT_KAITI: usize = 1213;
+    const CMD_FONT_SEGOE: usize = 1214;
+    const CMD_TOGGLE_SHADOW: usize = 1220;
+    const CMD_OPACITY_0: usize = 1230;
+    const CMD_OPACITY_35: usize = 1231;
+    const CMD_OPACITY_60: usize = 1232;
+    const CMD_OPACITY_80: usize = 1233;
+    const CMD_OPACITY_95: usize = 1234;
 
     let hwnd = to_hwnd(raw_hwnd);
     unsafe {
         let Ok(hmenu) = CreatePopupMenu() else {
             return None;
         };
+        let Ok(hmenu_offset) = CreatePopupMenu() else {
+            let _ = DestroyMenu(hmenu);
+            return None;
+        };
+        let Ok(hmenu_style) = CreatePopupMenu() else {
+            let _ = DestroyMenu(hmenu_offset);
+            let _ = DestroyMenu(hmenu);
+            return None;
+        };
 
-        let add_item = |id: usize, text: &str, enabled: bool| {
+        let add_item = |menu, id: usize, text: &str, enabled: bool, checked: bool| {
             let wide = to_wide(text);
-            let flags = if enabled {
-                MF_STRING
-            } else {
-                MF_STRING | MF_GRAYED
-            };
-            let _ = AppendMenuW(hmenu, flags, id, PCWSTR(wide.as_ptr()));
+            let mut flags = MF_STRING;
+            if !enabled {
+                flags |= MF_GRAYED;
+            }
+            if checked {
+                flags |= MF_CHECKED;
+            }
+            let _ = AppendMenuW(menu, flags, id, PCWSTR(wide.as_ptr()));
         };
-        let add_sep = || {
-            let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
+        let add_sep = |menu| {
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        };
+        let add_sub = |parent, sub: windows::Win32::UI::WindowsAndMessaging::HMENU, text: &str| {
+            let wide = to_wide(text);
+            let _ = AppendMenuW(parent, MF_POPUP, sub.0 as usize, PCWSTR(wide.as_ptr()));
         };
 
-        add_item(CMD_OPEN_AUDIO, "打开音频（自动配对字幕）...", true);
-        add_item(CMD_OPEN_SUB, "打开 / 更换字幕文件...", true);
-        add_sep();
+        // Build Offset submenu
+        add_item(hmenu_offset, CMD_OFFSET_M500, "提前 500ms（-500ms）", true, false);
+        add_item(hmenu_offset, CMD_OFFSET_M100, "提前 100ms（-100ms）", true, false);
+        add_item(hmenu_offset, CMD_OFFSET_P100, "延迟 100ms（+100ms）", true, false);
+        add_item(hmenu_offset, CMD_OFFSET_P500, "延迟 500ms（+500ms）", true, false);
+        add_sep(hmenu_offset);
         add_item(
-            CMD_TOGGLE_PLAY,
-            if snapshot.is_playing {
-                "暂停播放"
-            } else {
-                "继续播放"
-            },
-            snapshot.has_audio,
+            hmenu_offset,
+            CMD_OFFSET_RESET,
+            "归零（0ms）",
+            snapshot.subtitle_offset_ms != 0,
+            false,
         );
-        add_item(CMD_PREV_CUE, "上一句", snapshot.has_audio);
-        add_item(CMD_NEXT_CUE, "下一句", snapshot.has_audio);
+
+        // Build Style submenu
+        let fs = snapshot.font_size.round() as u32;
+        add_item(hmenu_style, CMD_FONT_UP, &format!("字号 +2px（当前 {fs}px）"), true, false);
+        add_item(hmenu_style, CMD_FONT_DOWN, "字号 -2px", true, false);
+        add_item(hmenu_style, CMD_FONT_RESET, "重置字号（22px）", fs != 22, false);
+        add_sep(hmenu_style);
+        let cur_font = snapshot.font_family.as_str();
+        add_item(hmenu_style, CMD_FONT_DEFAULT, "字体：系统默认", true, cur_font.is_empty());
+        add_item(hmenu_style, CMD_FONT_YAHEI, "字体：微软雅黑 (Microsoft YaHei UI)", true, cur_font == "Microsoft YaHei UI");
+        add_item(hmenu_style, CMD_FONT_SIMHEI, "字体：黑体 (SimHei)", true, cur_font == "SimHei");
+        add_item(hmenu_style, CMD_FONT_KAITI, "字体：楷体 (KaiTi)", true, cur_font == "KaiTi");
+        add_item(hmenu_style, CMD_FONT_SEGOE, "字体：Segoe UI", true, cur_font == "Segoe UI");
+        add_sep(hmenu_style);
+        add_item(hmenu_style, CMD_TOGGLE_SHADOW, "文字描边 / 阴影", true, snapshot.text_shadow);
+        add_sep(hmenu_style);
+        let op = (snapshot.bg_opacity * 100.0).round() as i32;
+        add_item(hmenu_style, CMD_OPACITY_0, "背景透明度：0%（纯透明）", true, op <= 5);
+        add_item(hmenu_style, CMD_OPACITY_35, "背景透明度：35%（轻透）", true, (20..=45).contains(&op));
+        add_item(hmenu_style, CMD_OPACITY_60, "背景透明度：60%（柔和）", true, (46..=70).contains(&op));
+        add_item(hmenu_style, CMD_OPACITY_80, "背景透明度：80%（默认胶囊）", true, (71..=88).contains(&op));
+        add_item(hmenu_style, CMD_OPACITY_95, "背景透明度：95%（深色高对比）", true, op >= 89);
+
+        // Build Root menu
+        add_item(hmenu, CMD_OPEN_AUDIO, "打开音频（自动配对字幕）...", true, false);
+        add_item(hmenu, CMD_OPEN_SUB, "打开 / 更换字幕文件...", true, false);
+        add_sep(hmenu);
         add_item(
+            hmenu,
+            CMD_TOGGLE_PLAY,
+            if snapshot.is_playing { "暂停播放" } else { "继续播放" },
+            snapshot.has_audio,
+            false,
+        );
+        add_item(hmenu, CMD_PREV_CUE, "上一句", snapshot.has_audio, false);
+        add_item(hmenu, CMD_NEXT_CUE, "下一句", snapshot.has_audio, false);
+        add_item(
+            hmenu,
             CMD_VOL_UP,
             &format!("音量 +10%（当前 {}%）", snapshot.volume_pct),
             true,
+            false,
         );
-        add_item(CMD_VOL_DOWN, "音量 -10%", true);
-        add_sep();
-        add_item(
-            CMD_TOGGLE_BG,
-            if snapshot.use_capsule_bg {
-                "切换为纯透明背景"
-            } else {
-                "切换为半透明胶囊背景"
-            },
-            true,
-        );
-        add_item(CMD_LOCK, "锁定悬浮条（开启点击穿透）", true);
-        add_item(CMD_HIDE, "隐藏悬浮条", true);
-        add_sep();
-        add_item(CMD_QUIT, "退出 CueFloat", true);
+        add_item(hmenu, CMD_VOL_DOWN, "音量 -10%", true, false);
+        add_sep(hmenu);
+        let offset_label = if snapshot.subtitle_offset_ms >= 0 {
+            format!("字幕时间偏移（+{}ms）", snapshot.subtitle_offset_ms)
+        } else {
+            format!("字幕时间偏移（{}ms）", snapshot.subtitle_offset_ms)
+        };
+        add_sub(hmenu, hmenu_offset, &offset_label);
+        add_sub(hmenu, hmenu_style, "字幕样式（字号 / 字体 / 描边 / 透明度）");
+        add_sep(hmenu);
+        add_item(hmenu, CMD_LOCK, "锁定悬浮条（开启点击穿透）", true, false);
+        add_item(hmenu, CMD_HIDE, "隐藏悬浮条", true, false);
+        add_sep(hmenu);
+        add_item(hmenu, CMD_QUIT, "退出 CueFloat", true, false);
 
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
@@ -222,6 +295,7 @@ pub fn show_context_menu(
             hwnd,
             None,
         );
+        // Destroying root menu automatically destroys attached submenus
         let _ = DestroyMenu(hmenu);
 
         match cmd.0 as usize {
@@ -232,7 +306,25 @@ pub fn show_context_menu(
             CMD_NEXT_CUE => Some(ContextMenuAction::NextCue),
             CMD_VOL_UP => Some(ContextMenuAction::VolumeUp),
             CMD_VOL_DOWN => Some(ContextMenuAction::VolumeDown),
-            CMD_TOGGLE_BG => Some(ContextMenuAction::ToggleCapsuleBg),
+            CMD_OFFSET_M500 => Some(ContextMenuAction::OffsetDelta(-500)),
+            CMD_OFFSET_M100 => Some(ContextMenuAction::OffsetDelta(-100)),
+            CMD_OFFSET_P100 => Some(ContextMenuAction::OffsetDelta(100)),
+            CMD_OFFSET_P500 => Some(ContextMenuAction::OffsetDelta(500)),
+            CMD_OFFSET_RESET => Some(ContextMenuAction::OffsetReset),
+            CMD_FONT_UP => Some(ContextMenuAction::FontSizeDelta(2.0)),
+            CMD_FONT_DOWN => Some(ContextMenuAction::FontSizeDelta(-2.0)),
+            CMD_FONT_RESET => Some(ContextMenuAction::FontSizeReset),
+            CMD_FONT_DEFAULT => Some(ContextMenuAction::SetFontFamily("")),
+            CMD_FONT_YAHEI => Some(ContextMenuAction::SetFontFamily("Microsoft YaHei UI")),
+            CMD_FONT_SIMHEI => Some(ContextMenuAction::SetFontFamily("SimHei")),
+            CMD_FONT_KAITI => Some(ContextMenuAction::SetFontFamily("KaiTi")),
+            CMD_FONT_SEGOE => Some(ContextMenuAction::SetFontFamily("Segoe UI")),
+            CMD_TOGGLE_SHADOW => Some(ContextMenuAction::ToggleTextShadow),
+            CMD_OPACITY_0 => Some(ContextMenuAction::SetBgOpacity(0.0)),
+            CMD_OPACITY_35 => Some(ContextMenuAction::SetBgOpacity(0.35)),
+            CMD_OPACITY_60 => Some(ContextMenuAction::SetBgOpacity(0.60)),
+            CMD_OPACITY_80 => Some(ContextMenuAction::SetBgOpacity(0.80)),
+            CMD_OPACITY_95 => Some(ContextMenuAction::SetBgOpacity(0.95)),
             CMD_LOCK => Some(ContextMenuAction::LockOverlay),
             CMD_HIDE => Some(ContextMenuAction::HideOverlay),
             CMD_QUIT => Some(ContextMenuAction::Quit),
