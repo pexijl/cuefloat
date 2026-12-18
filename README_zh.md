@@ -1,10 +1,29 @@
-# CueFloat
+<div align="center">
+  <img src="./assets/icon.png" alt="CueFloat Icon" width="96" height="96" />
+  <h1>CueFloat</h1>
+  <p>纯原生、低内存、零 WebView 的桌面本地音频播放器与置顶点击穿透悬浮字幕条。</p>
+  <p>
+    <a href="https://github.com/pexijl/cuefloat/releases/latest"><img src="https://img.shields.io/github/v/release/pexijl/cuefloat?style=flat-square&color=38bdf8" alt="Latest Release" /></a>
+    <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0f172a?style=flat-square" alt="Platform" />
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-22c55e?style=flat-square" alt="License" /></a>
+  </p>
+  <p><a href="./README.md">English</a> | <strong>简体中文</strong></p>
+</div>
 
-> [English](./README.md) | 简体中文
+---
 
-**CueFloat** 是一款纯原生、低内存、零 WebView 的桌面本地音频播放器，内置可始终置顶且支持点击穿透的悬浮字幕条，基于 Rust 与 [GPUI](https://www.gpui.rs/) 构建。
+基于 Rust 与 [GPUI](https://www.gpui.rs/) 构建，**CueFloat** 专为外语精听、播客与有声书场景设计：无需臃肿主窗口，让同步歌词或 `.srt` 字幕干净地悬浮在任意应用之上。
 
-专为外语精听、播客与有声书场景设计：无需臃肿主窗口，让同步歌词或 `.srt` 字幕干净地悬浮在任意应用之上。
+---
+
+## 下载使用
+
+前往 [GitHub Releases](https://github.com/pexijl/cuefloat/releases/latest) 下载最新版本：
+
+- **`cuefloat-<tag>-windows-x86_64.exe`**：绿色单文件可执行程序，下载后直接双击运行，无需安装或任何外部运行库。
+- **`cuefloat-<tag>-windows-x86_64.zip`**：便携压缩包，附带说明文档与开源协议。
+
+> **提示**：由于独立可执行文件暂未购买商业代码签名，首次运行时 Windows SmartScreen 可能会提示“未知发布者”，点击 **更多信息 → 仍要运行** 即可。
 
 ---
 
@@ -43,7 +62,7 @@
 
 ---
 
-## 本地构建与运行
+## 从源码构建
 
 ### 环境要求
 
@@ -56,7 +75,7 @@
 # 开发模式构建并运行
 cargo run
 
-# 发布模式构建（单可执行文件）
+# 发布模式构建（单可执行文件，无黑框控制台）
 cargo build --release
 ```
 
@@ -76,29 +95,32 @@ cargo build --release
 | 桌面集成 | `tray-icon` + `rfd` + `directories` | 系统托盘、原生文件弹窗、TOML 配置 |
 
 ```text
-src/
-├── main.rs                    # 应用入口、悬浮窗创建、系统托盘与主循环
-├── config.rs                  # TOML 配置持久化与共享窗口/字号常量
-├── audio/
-│   ├── clock.rs               # 无锁原子播放时钟（支持采样率切换锚定）
-│   └── engine.rs              # Symphonia 解码线程 + cpal WASAPI 热插拔守护
-├── subtitle/
-│   ├── model.rs               # 统一 SubtitleCue 数据模型
-│   ├── loader.rs              # 同名配对、标签清洗与 subtitler 解析
-│   └── sync.rs                # 支持偏移的 O(1)/二分字幕同步与上下句跳转
-├── platform/
-│   ├── mod.rs                 # 跨平台抽象类型（WindowHandle / LogicalRect）与桩实现
-│   └── windows/
-│       ├── overlay.rs         # Win32 置顶、点击穿透、异步拖拽与缩放
-│       ├── context_menu.rs    # 原生级联右键弹出菜单
-│       └── monitor.rs         # DPI 感知边界获取与多屏越界保护
-└── ui/
-    ├── state.rs               # AppState、SubtitleStyle、OverlayWindowState
-    └── overlay_window.rs      # 悬浮字幕条视图、悬停播控与 8 方向缩放热区
+cuefloat/
+├── assets/                    # 矢量 SVG 源图与多尺寸 Windows ICO/PNG 图标
+├── build.rs                   # 通过 winresource 嵌入 Windows 应用图标
+└── src/
+    ├── main.rs                # 应用入口、悬浮窗创建、系统托盘与主循环
+    ├── config.rs              # TOML 配置持久化与共享窗口/字号常量
+    ├── audio/
+    │   ├── clock.rs           # 无锁原子播放时钟（支持采样率切换锚定）
+    │   └── engine.rs          # Symphonia 解码线程 + cpal WASAPI 热插拔守护
+    ├── subtitle/
+    │   ├── model.rs           # 统一 SubtitleCue 数据模型
+    │   ├── loader.rs          # 同名配对、标签清洗与 subtitler 解析
+    │   └── sync.rs            # 支持偏移的 O(1)/二分字幕同步与上下句跳转
+    ├── platform/
+    │   ├── mod.rs             # 跨平台抽象类型（WindowHandle / LogicalRect）与桩实现
+    │   └── windows/
+    │       ├── overlay.rs     # Win32 置顶、点击穿透、异步拖拽与缩放
+    │       ├── context_menu.rs# 原生级联右键弹出菜单
+    │       └── monitor.rs     # DPI 感知边界获取与多屏越界保护
+    └── ui/
+        ├── state.rs           # AppState、SubtitleStyle、OverlayWindowState
+        └── overlay_window.rs  # 悬浮字幕条视图、悬停播控与 8 方向缩放热区
 ```
 
 ---
 
 ## License
 
-MIT
+[MIT](./LICENSE)

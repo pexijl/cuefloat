@@ -1,10 +1,29 @@
-# CueFloat
+<div align="center">
+  <img src="./assets/icon.png" alt="CueFloat Icon" width="96" height="96" />
+  <h1>CueFloat</h1>
+  <p>A pure-native, lightweight, zero-WebView desktop local audio player with a topmost click-through floating subtitle bar.</p>
+  <p>
+    <a href="https://github.com/pexijl/cuefloat/releases/latest"><img src="https://img.shields.io/github/v/release/pexijl/cuefloat?style=flat-square&color=38bdf8" alt="Latest Release" /></a>
+    <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0f172a?style=flat-square" alt="Platform" />
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-22c55e?style=flat-square" alt="License" /></a>
+  </p>
+  <p><strong>English</strong> | <a href="./README_zh.md">简体中文</a></p>
+</div>
 
-> English | [简体中文](./README_zh.md)
+---
 
-**CueFloat** is a pure-native, lightweight, zero-WebView desktop local audio player with a topmost click-through floating subtitle bar, built in Rust and [GPUI](https://www.gpui.rs/).
+Built in Rust and [GPUI](https://www.gpui.rs/), **CueFloat** is designed for language learning, podcasts, and audiobooks: keep synced lyrics or `.srt` subtitles floating cleanly above any application without a bulky main window.
 
-Designed for language learning, podcasts, and audiobooks: keep synced lyrics or `.srt` subtitles floating cleanly above any application without a bulky main window.
+---
+
+## Download
+
+Grab the latest prebuilt binary from [GitHub Releases](https://github.com/pexijl/cuefloat/releases/latest):
+
+- **`cuefloat-<tag>-windows-x86_64.exe`**: Standalone portable single-file executable — double-click to run, no installation or external DLLs required.
+- **`cuefloat-<tag>-windows-x86_64.zip`**: Portable archive including documentation and license.
+
+> **Note**: Because the binary is not code-signed yet, Windows SmartScreen may show a warning on first launch — click **More info → Run anyway**.
 
 ---
 
@@ -43,7 +62,7 @@ Designed for language learning, podcasts, and audiobooks: keep synced lyrics or 
 
 ---
 
-## Build & Run
+## Build from Source
 
 ### Prerequisites
 
@@ -56,7 +75,7 @@ Designed for language learning, podcasts, and audiobooks: keep synced lyrics or 
 # Development build & run
 cargo run
 
-# Release build (single optimized binary)
+# Release build (single optimized binary, no console window)
 cargo build --release
 ```
 
@@ -76,29 +95,32 @@ The compiled binary will be at `target/release/cuefloat.exe`.
 | Desktop Integration | `tray-icon` + `rfd` + `directories` | System tray, native file dialogs, TOML config |
 
 ```text
-src/
-├── main.rs                    # App entry, overlay window creation, tray & main ticker
-├── config.rs                  # TOML config persistence & shared bounds/font constants
-├── audio/
-│   ├── clock.rs               # Lock-free atomic playback clock (sample-rate aware)
-│   └── engine.rs              # Symphonia decoder thread + cpal WASAPI hot-plug supervisor
-├── subtitle/
-│   ├── model.rs               # Unified SubtitleCue model
-│   ├── loader.rs              # Auto-matching, tag stripping & subtitler loading
-│   └── sync.rs                # Offset-aware O(1)/binary-search cue sync & stepping
-├── platform/
-│   ├── mod.rs                 # Cross-platform types (WindowHandle, LogicalRect) & stubs
-│   └── windows/
-│       ├── overlay.rs         # Win32 topmost, click-through, async drag/resize
-│       ├── context_menu.rs    # Native cascading right-click popup menu
-│       └── monitor.rs         # DPI-aware bounds & multi-monitor clamping
-└── ui/
-    ├── state.rs               # AppState, SubtitleStyle, OverlayWindowState
-    └── overlay_window.rs      # Floating subtitle bar view, hover controls & 8-way handles
+cuefloat/
+├── assets/                    # Vector SVG source & multi-size Windows ICO/PNG icons
+├── build.rs                   # Embeds Windows app icon via winresource
+└── src/
+    ├── main.rs                # App entry, overlay window creation, tray & main ticker
+    ├── config.rs              # TOML config persistence & shared bounds/font constants
+    ├── audio/
+    │   ├── clock.rs           # Lock-free atomic playback clock (sample-rate aware)
+    │   └── engine.rs          # Symphonia decoder thread + cpal WASAPI hot-plug supervisor
+    ├── subtitle/
+    │   ├── model.rs           # Unified SubtitleCue model
+    │   ├── loader.rs          # Auto-matching, tag stripping & subtitler loading
+    │   └── sync.rs            # Offset-aware O(1)/binary-search cue sync & stepping
+    ├── platform/
+    │   ├── mod.rs             # Cross-platform types (WindowHandle, LogicalRect) & stubs
+    │   └── windows/
+    │       ├── overlay.rs     # Win32 topmost, click-through, async drag/resize
+    │       ├── context_menu.rs# Native cascading right-click popup menu
+    │       └── monitor.rs     # DPI-aware bounds & multi-monitor clamping
+    └── ui/
+        ├── state.rs           # AppState, SubtitleStyle, OverlayWindowState
+        └── overlay_window.rs  # Floating subtitle bar view, hover controls & 8-way handles
 ```
 
 ---
 
 ## License
 
-MIT
+[MIT](./LICENSE)
