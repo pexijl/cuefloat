@@ -50,6 +50,15 @@ impl PlaybackClock {
         self.base_pts_ms.store(pts_ms, Ordering::Release);
     }
 
+    /// Update output sample rate while anchoring the current playback position.
+    pub fn set_sample_rate(&self, new_sample_rate: u32) {
+        let current_ms = self.position_ms();
+        self.played_frames.store(0, Ordering::Release);
+        self.base_pts_ms.store(current_ms, Ordering::Release);
+        self.sample_rate
+            .store(new_sample_rate.max(1) as u64, Ordering::Release);
+    }
+
     pub fn bump_seek_epoch(&self) -> u64 {
         self.seek_epoch.fetch_add(1, Ordering::AcqRel) + 1
     }

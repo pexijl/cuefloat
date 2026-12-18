@@ -29,14 +29,6 @@ impl SyncCoordinator {
         self.offset_ms
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.cues.is_empty()
-    }
-
-    pub fn len(&self) -> usize {
-        self.cues.len()
-    }
-
     /// Return the active subtitle text (if any) and its primary index at `position_ms`.
     pub fn query(&mut self, position_ms: u64) -> (Option<usize>, Option<String>) {
         if self.cues.is_empty() {
