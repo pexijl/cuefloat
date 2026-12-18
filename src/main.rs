@@ -51,18 +51,20 @@ fn init_system_tray() -> anyhow::Result<TrayHandles> {
     menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&item_quit)?;
 
-    let mut rgba = Vec::with_capacity(16 * 16 * 4);
-    for y in 0..16 {
-        for x in 0..16 {
-            let border = x == 0 || x == 15 || y == 0 || y == 15;
-            if border {
-                rgba.extend_from_slice(&[0x1e, 0x3a, 0x8a, 0xff]);
-            } else {
-                rgba.extend_from_slice(&[0x38, 0xbd, 0xf8, 0xff]);
+    let icon = Icon::from_resource(1, Some((32, 32))).or_else(|_| {
+        let mut rgba = Vec::with_capacity(16 * 16 * 4);
+        for y in 0..16 {
+            for x in 0..16 {
+                let border = x == 0 || x == 15 || y == 0 || y == 15;
+                if border {
+                    rgba.extend_from_slice(&[0x1e, 0x3a, 0x8a, 0xff]);
+                } else {
+                    rgba.extend_from_slice(&[0x38, 0xbd, 0xf8, 0xff]);
+                }
             }
         }
-    }
-    let icon = Icon::from_rgba(rgba, 16, 16)?;
+        Icon::from_rgba(rgba, 16, 16)
+    })?;
 
     let tray_icon = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
