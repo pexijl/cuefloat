@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E2B40"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="border-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#64748B" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#334155" stop-opacity="0.5"/>
+    </linearGradient>
+    <linearGradient id="accent-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#0EA5E9"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="18" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Main squircle tile with ~6% safe margin -->
+  <rect x="64" y="64" width="896" height="896" rx="212" ry="212"
+        fill="url(#bg-grad)" stroke="url(#border-grad)" stroke-width="10"/>
+
+  <!-- Play triangle + side audio bars -->
+  <g filter="url(#glow)" fill="url(#accent-grad)">
+    <!-- Left audio bar -->
+    <rect x="284" y="290" width="46" height="156" rx="23" ry="23"/>
+    <!-- Rounded play triangle -->
+    <path d="M 412 248
+             C 412 222 439 206 462 219
+             L 636 320
+             C 659 333 659 366 636 379
+             L 462 480
+             C 439 493 412 477 412 451
+             Z"/>
+    <!-- Right audio bar -->
+    <rect x="694" y="290" width="46" height="156" rx="23" ry="23"/>
+  </g>
+
+  <!-- Floating subtitle capsule -->
+  <rect x="172" y="608" width="680" height="218" rx="109" ry="109"
+        fill="#0F172A" fill-opacity="0.45"
+        stroke="#38BDF8" stroke-width="18"/>
+
+  <!-- Two crisp white subtitle line bars -->
+  <rect x="272" y="674" width="480" height="32" rx="16" ry="16" fill="#F8FAFC"/>
+  <rect x="348" y="736" width="328" height="32" rx="16" ry="16" fill="#F8FAFC"/>
+</svg>
