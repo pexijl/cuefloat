@@ -7,8 +7,8 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetWindowLongPtrW, HTCAPTION, HWND_TOPMOST, SW_HIDE, SW_RESTORE, SW_SHOW,
-    SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW,
+    GWL_EXSTYLE, GetWindowLongPtrW, HTCAPTION, HWND_TOPMOST, PostMessageW, SW_HIDE, SW_RESTORE,
+    SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_NCLBUTTONDOWN,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
@@ -104,11 +104,13 @@ pub fn start_drag(raw_hwnd: isize) {
     let hwnd = to_hwnd(raw_hwnd);
     unsafe {
         let _ = ReleaseCapture();
-        let _ = SendMessageW(
-            hwnd,
+        // Use PostMessageW (async) instead of SendMessageW (sync) so we return immediately
+        // and release GPUI's RefCell<App> borrow before Windows enters its modal move loop.
+        let _ = PostMessageW(
+            Some(hwnd),
             WM_NCLBUTTONDOWN,
-            Some(WPARAM(HTCAPTION as usize)),
-            Some(LPARAM(0)),
+            WPARAM(HTCAPTION as usize),
+            LPARAM(0),
         );
     }
 }
