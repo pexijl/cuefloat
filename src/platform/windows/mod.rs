@@ -10,7 +10,8 @@ use crate::platform::WindowHandle;
 pub use context_menu::show_context_menu;
 pub use monitor::{clamp_overlay_bounds, get_window_logical_bounds, reset_overlay_position};
 pub use overlay::{
-    extract_hwnd, set_click_through, set_overlay_visible, setup_overlay, start_drag, start_resize,
+    extract_hwnd, is_cursor_inside_window, set_click_through, set_overlay_visible, setup_overlay,
+    start_drag, start_resize,
 };
 
 pub(super) fn to_hwnd(handle: WindowHandle) -> HWND {

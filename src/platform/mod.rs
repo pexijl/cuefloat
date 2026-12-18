@@ -112,6 +112,11 @@ pub fn start_drag(_hwnd: WindowHandle) {}
 pub fn start_resize(_hwnd: WindowHandle, _edge: ResizeEdge) {}
 
 #[cfg(not(target_os = "windows"))]
+pub fn is_cursor_inside_window(_hwnd: WindowHandle) -> bool {
+    true
+}
+
+#[cfg(not(target_os = "windows"))]
 pub fn show_context_menu(
     _hwnd: WindowHandle,
     _snapshot: ContextMenuSnapshot,

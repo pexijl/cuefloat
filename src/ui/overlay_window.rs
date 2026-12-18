@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use gpui::{
     Context, CursorStyle, Entity, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div,
@@ -16,6 +18,7 @@ pub struct OverlayView {
     state: Entity<AppState>,
     is_hovered: bool,
     is_seeking: bool,
+    hover_watch_active: bool,
 }
 
 impl OverlayView {
@@ -25,7 +28,46 @@ impl OverlayView {
             state,
             is_hovered: false,
             is_seeking: false,
+            hover_watch_active: false,
         }
+    }
+
+    fn ensure_hover_watch(&mut self, cx: &mut Context<Self>) {
+        if self.hover_watch_active {
+            return;
+        }
+        self.hover_watch_active = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(40))
+                    .await;
+                let keep_watching = this
+                    .update(cx, |this, cx| {
+                        if !this.is_hovered {
+                            this.hover_watch_active = false;
+                            return false;
+                        }
+                        if this.is_seeking {
+                            return true;
+                        }
+                        if let Some(hwnd) = this.state.read(cx).overlay.hwnd {
+                            if !platform::is_cursor_inside_window(hwnd) {
+                                this.is_hovered = false;
+                                this.hover_watch_active = false;
+                                cx.notify();
+                                return false;
+                            }
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_watching {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     fn seek_bar_width(viewport_w: f32) -> f32 {
@@ -223,12 +265,20 @@ impl Render for OverlayView {
             .size_full()
             .bg(transparent_black())
             .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
+                if *hovered {
+                    this.ensure_hover_watch(cx);
+                }
                 if this.is_hovered != *hovered {
                     this.is_hovered = *hovered;
                     cx.notify();
                 }
             }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                if !this.is_hovered {
+                    this.is_hovered = true;
+                    this.ensure_hover_watch(cx);
+                    cx.notify();
+                }
                 if this.is_seeking {
                     if event.pressed_button == Some(MouseButton::Left) {
                         let vw = f32::from(window.viewport_size().width).max(160.0);
