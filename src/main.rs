@@ -11,7 +11,8 @@ use gpui::{
     WindowKind, WindowOptions, px,
 };
 
-use crate::platform::ContextMenuAction;
+use crate::config::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
+use crate::platform::{ContextMenuAction, LogicalRect};
 use crate::ui::overlay_window::OverlayView;
 use crate::ui::state::AppState;
 
@@ -113,12 +114,12 @@ fn spawn_open_subtitle_dialog(state: Entity<AppState>, cx: &mut App) {
 
 fn main() {
     let initial_cfg = config::load_config();
-    let (safe_x, safe_y, safe_w, safe_h) = platform::clamp_overlay_bounds(
+    let safe_rect = platform::clamp_overlay_bounds(LogicalRect::new(
         initial_cfg.window_x,
         initial_cfg.window_y,
         initial_cfg.window_width,
         initial_cfg.window_height,
-    );
+    ));
 
     gpui_platform::application().run(move |cx: &mut App| {
         let app_state = cx.new(|_| AppState::from_config(initial_cfg.clone()));
@@ -134,14 +135,14 @@ fn main() {
 
         // Single-window architecture: Transparent Topmost Floating Subtitle Overlay
         let overlay_bounds = Bounds::new(
-            Point::new(px(safe_x), px(safe_y)),
-            Size::new(px(safe_w), px(safe_h)),
+            Point::new(px(safe_rect.x), px(safe_rect.y)),
+            Size::new(px(safe_rect.width), px(safe_rect.height)),
         );
         let overlay_state = app_state.clone();
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(overlay_bounds)),
-                window_min_size: Some(Size::new(px(260.0), px(56.0))),
+                window_min_size: Some(Size::new(px(MIN_WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT))),
                 titlebar: None,
                 focus: false,
                 show: true,
@@ -184,66 +185,16 @@ fn main() {
                                 spawn_open_subtitle_dialog(ticker_state.clone(), cx);
                                 false
                             }
-                            ContextMenuAction::TogglePlay => {
-                                ticker_state.update(cx, |s, cx| s.toggle_playing(cx));
-                                false
-                            }
-                            ContextMenuAction::PrevCue => {
-                                ticker_state.update(cx, |s, cx| s.prev_cue(cx));
-                                false
-                            }
-                            ContextMenuAction::NextCue => {
-                                ticker_state.update(cx, |s, cx| s.next_cue(cx));
-                                false
-                            }
-                            ContextMenuAction::VolumeUp => {
-                                ticker_state.update(cx, |s, cx| s.adjust_volume(0.1, cx));
-                                false
-                            }
-                            ContextMenuAction::VolumeDown => {
-                                ticker_state.update(cx, |s, cx| s.adjust_volume(-0.1, cx));
-                                false
-                            }
-                            ContextMenuAction::OffsetDelta(delta) => {
-                                ticker_state.update(cx, |s, cx| s.adjust_offset_ms(delta, cx));
-                                false
-                            }
-                            ContextMenuAction::OffsetReset => {
-                                ticker_state.update(cx, |s, cx| s.set_offset_ms(0, cx));
-                                false
-                            }
-                            ContextMenuAction::FontSizeDelta(delta) => {
-                                ticker_state.update(cx, |s, cx| s.adjust_font_size(delta, cx));
-                                false
-                            }
-                            ContextMenuAction::FontSizeReset => {
-                                ticker_state.update(cx, |s, cx| s.set_font_size(22.0, cx));
-                                false
-                            }
-                            ContextMenuAction::SetFontFamily(family) => {
-                                ticker_state.update(cx, |s, cx| s.set_font_family(family, cx));
-                                false
-                            }
-                            ContextMenuAction::ToggleTextShadow => {
-                                ticker_state.update(cx, |s, cx| s.toggle_text_shadow(cx));
-                                false
-                            }
-                            ContextMenuAction::SetBgOpacity(opacity) => {
-                                ticker_state.update(cx, |s, cx| s.set_bg_opacity(opacity, cx));
-                                false
-                            }
-                            ContextMenuAction::LockOverlay => {
-                                ticker_state.update(cx, |s, cx| s.set_locked(true, cx));
-                                false
-                            }
-                            ContextMenuAction::HideOverlay => {
-                                ticker_state.update(cx, |s, cx| s.set_overlay_visible(false, cx));
-                                false
-                            }
                             ContextMenuAction::Quit => {
                                 ticker_state.update(cx, |s, _cx| s.persist_config(true));
                                 cx.quit();
                                 true
+                            }
+                            other => {
+                                ticker_state.update(cx, |s, cx| {
+                                    s.apply_context_menu_action(other, cx);
+                                });
+                                false
                             }
                         });
                         if should_quit {
@@ -291,7 +242,7 @@ fn main() {
                             cx.update(|cx| {
                                 ticker_state.update(cx, |s, cx| {
                                     s.set_overlay_visible(true, cx);
-                                    if s.is_locked {
+                                    if s.overlay.is_locked {
                                         s.set_locked(false, cx);
                                     }
                                 });

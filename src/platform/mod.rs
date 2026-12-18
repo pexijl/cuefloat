@@ -1,3 +1,39 @@
+use crate::config::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowHandle(isize);
+
+impl WindowHandle {
+    #[cfg(target_os = "windows")]
+    pub(crate) fn from_raw(raw: isize) -> Self {
+        Self(raw)
+    }
+
+    #[cfg(target_os = "windows")]
+    pub(crate) fn raw(self) -> isize {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LogicalRect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl LogicalRect {
+    pub fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
+        Self {
+            x,
+            y,
+            width: width.max(MIN_WINDOW_WIDTH),
+            height: height.max(MIN_WINDOW_HEIGHT),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResizeEdge {
     Top,
@@ -50,45 +86,48 @@ mod windows;
 pub use windows::*;
 
 #[cfg(not(target_os = "windows"))]
-pub fn extract_hwnd(_window: &gpui::Window) -> Option<isize> {
+pub fn extract_hwnd(_window: &gpui::Window) -> Option<WindowHandle> {
     None
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn setup_overlay(_hwnd: isize) -> anyhow::Result<()> {
+pub fn setup_overlay(_hwnd: WindowHandle) -> anyhow::Result<()> {
     Ok(())
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn set_click_through(_hwnd: isize, _enabled: bool) -> anyhow::Result<()> {
+pub fn set_click_through(_hwnd: WindowHandle, _enabled: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn set_overlay_visible(_hwnd: isize, _visible: bool) -> anyhow::Result<()> {
+pub fn set_overlay_visible(_hwnd: WindowHandle, _visible: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn start_drag(_hwnd: isize) {}
+pub fn start_drag(_hwnd: WindowHandle) {}
 
 #[cfg(not(target_os = "windows"))]
-pub fn start_resize(_hwnd: isize, _edge: ResizeEdge) {}
+pub fn start_resize(_hwnd: WindowHandle, _edge: ResizeEdge) {}
 
 #[cfg(not(target_os = "windows"))]
-pub fn show_context_menu(_hwnd: isize, _snapshot: ContextMenuSnapshot) -> Option<ContextMenuAction> {
+pub fn show_context_menu(
+    _hwnd: WindowHandle,
+    _snapshot: ContextMenuSnapshot,
+) -> Option<ContextMenuAction> {
     None
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn get_window_logical_bounds(_hwnd: isize) -> Option<(f32, f32, f32, f32)> {
+pub fn get_window_logical_bounds(_hwnd: WindowHandle) -> Option<LogicalRect> {
     None
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn clamp_overlay_bounds(x: f32, y: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
-    (x, y, w.max(260.0), h.max(56.0))
+pub fn clamp_overlay_bounds(rect: LogicalRect) -> LogicalRect {
+    LogicalRect::new(rect.x, rect.y, rect.width, rect.height)
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn reset_overlay_position(_hwnd: isize) {}
+pub fn reset_overlay_position(_hwnd: WindowHandle) {}

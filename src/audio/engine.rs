@@ -22,8 +22,15 @@ use symphonia::core::units::Time;
 use crate::audio::clock::PlaybackClock;
 
 enum AudioCommand {
-    Load(PathBuf, u64),
-    Seek(u64, u64),
+    Load {
+        path: PathBuf,
+        start_ms: u64,
+        epoch: u64,
+    },
+    Seek {
+        target_ms: u64,
+        epoch: u64,
+    },
     Reconfigure {
         prod: HeapProd<f32>,
         out_rate: u32,
@@ -173,7 +180,11 @@ impl AudioEngine {
         self.clock.set_duration_ms(0);
         self.clock.set_playing(true);
         self.cmd_tx
-            .send(AudioCommand::Load(path.to_path_buf(), epoch))
+            .send(AudioCommand::Load {
+                path: path.to_path_buf(),
+                start_ms: 0,
+                epoch,
+            })
             .map_err(|_| anyhow!("Decoder thread exited"))
     }
 
@@ -184,14 +195,12 @@ impl AudioEngine {
         self.clock.set_duration_ms(0);
         self.clock.set_playing(false);
         self.cmd_tx
-            .send(AudioCommand::Load(path.to_path_buf(), epoch))
-            .map_err(|_| anyhow!("Decoder thread exited"))?;
-        if start_ms > 0 {
-            let seek_epoch = self.clock.bump_seek_epoch();
-            self.clock.reset_position(start_ms);
-            let _ = self.cmd_tx.send(AudioCommand::Seek(start_ms, seek_epoch));
-        }
-        Ok(())
+            .send(AudioCommand::Load {
+                path: path.to_path_buf(),
+                start_ms,
+                epoch,
+            })
+            .map_err(|_| anyhow!("Decoder thread exited"))
     }
 
     pub fn play(&self) {
@@ -215,7 +224,10 @@ impl AudioEngine {
         };
         let epoch = self.clock.bump_seek_epoch();
         self.clock.reset_position(clamped);
-        let _ = self.cmd_tx.send(AudioCommand::Seek(clamped, epoch));
+        let _ = self.cmd_tx.send(AudioCommand::Seek {
+            target_ms: clamped,
+            epoch,
+        });
     }
 
     pub fn position_ms(&self) -> u64 {
@@ -301,6 +313,25 @@ struct ActiveTrack {
     track_id: u32,
 }
 
+impl ActiveTrack {
+    fn seek_to(&mut self, target_ms: u64, clock: &PlaybackClock) {
+        let time = Time::try_from_secs_f64(target_ms as f64 / 1000.0).unwrap_or_default();
+        match self.format.seek(
+            SeekMode::Accurate,
+            SeekTo::Time {
+                time,
+                track_id: Some(self.track_id),
+            },
+        ) {
+            Ok(_) => {
+                self.decoder.reset();
+                clock.reset_position(target_ms);
+            }
+            Err(err) => eprintln!("Seek failed: {err}"),
+        }
+    }
+}
+
 fn open_track(path: &Path) -> Result<(ActiveTrack, u64)> {
     let file = File::open(path).with_context(|| format!("Failed to open {}", path.display()))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
@@ -360,13 +391,24 @@ fn decoder_loop(
         // Process any queued commands immediately
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
-                AudioCommand::Load(path, _epoch) => {
+                AudioCommand::Load {
+                    path,
+                    start_ms,
+                    epoch,
+                } => {
+                    if epoch != clock.seek_epoch() {
+                        continue;
+                    }
                     pending_samples.clear();
                     pending_offset = 0;
                     match open_track(&path) {
-                        Ok((track, duration_ms)) => {
+                        Ok((mut track, duration_ms)) => {
                             clock.set_duration_ms(duration_ms);
-                            clock.reset_position(0);
+                            if start_ms > 0 {
+                                track.seek_to(start_ms, &clock);
+                            } else {
+                                clock.reset_position(0);
+                            }
                             active = Some(track);
                         }
                         Err(err) => {
@@ -376,25 +418,14 @@ fn decoder_loop(
                         }
                     }
                 }
-                AudioCommand::Seek(target_ms, _epoch) => {
+                AudioCommand::Seek { target_ms, epoch } => {
+                    if epoch != clock.seek_epoch() {
+                        continue;
+                    }
                     pending_samples.clear();
                     pending_offset = 0;
                     if let Some(ref mut track) = active {
-                        let time =
-                            Time::try_from_secs_f64(target_ms as f64 / 1000.0).unwrap_or_default();
-                        let seek_res = track.format.seek(
-                            SeekMode::Accurate,
-                            SeekTo::Time {
-                                time,
-                                track_id: Some(track.track_id),
-                            },
-                        );
-                        if let Err(err) = seek_res {
-                            eprintln!("Seek failed: {err}");
-                        } else {
-                            track.decoder.reset();
-                            clock.reset_position(target_ms);
-                        }
+                        track.seek_to(target_ms, &clock);
                     }
                 }
                 AudioCommand::Reconfigure {
@@ -409,22 +440,7 @@ fn decoder_loop(
                     pending_samples.clear();
                     pending_offset = 0;
                     if let Some(ref mut track) = active {
-                        let time =
-                            Time::try_from_secs_f64(resume_ms as f64 / 1000.0).unwrap_or_default();
-                        if track
-                            .format
-                            .seek(
-                                SeekMode::Accurate,
-                                SeekTo::Time {
-                                    time,
-                                    track_id: Some(track.track_id),
-                                },
-                            )
-                            .is_ok()
-                        {
-                            track.decoder.reset();
-                            clock.reset_position(resume_ms);
-                        }
+                        track.seek_to(resume_ms, &clock);
                     }
                 }
             }
@@ -457,16 +473,6 @@ fn decoder_loop(
         let packet = match track.format.next_packet() {
             Ok(Some(pkt)) => pkt,
             Ok(None) => {
-                // End of stream: pause after buffer drains
-                if prod.is_empty() {
-                    clock.set_playing(false);
-                }
-                thread::sleep(Duration::from_millis(20));
-                continue;
-            }
-            Err(SymphoniaError::IoError(ref err))
-                if err.kind() == std::io::ErrorKind::UnexpectedEof =>
-            {
                 if prod.is_empty() {
                     clock.set_playing(false);
                 }
@@ -474,8 +480,20 @@ fn decoder_loop(
                 continue;
             }
             Err(err) => {
-                eprintln!("Packet read error: {err}");
-                thread::sleep(Duration::from_millis(10));
+                let is_eof = matches!(
+                    err,
+                    SymphoniaError::IoError(ref io_err)
+                        if io_err.kind() == std::io::ErrorKind::UnexpectedEof
+                );
+                if is_eof {
+                    if prod.is_empty() {
+                        clock.set_playing(false);
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                } else {
+                    eprintln!("Packet read error: {err}");
+                    thread::sleep(Duration::from_millis(10));
+                }
                 continue;
             }
         };

@@ -4,8 +4,13 @@ use gpui::{
     prelude::FluentBuilder, px, relative, rgba, transparent_black, white,
 };
 
-use crate::platform::{self, ResizeEdge};
+use crate::config::MAX_FONT_SIZE;
+use crate::platform::{self, ResizeEdge, WindowHandle};
 use crate::ui::state::AppState;
+
+// Left offset (10) + play button (16) + gap (8) = 34px left, 10px right
+const BAR_LEFT_OFFSET: f32 = 34.0;
+const BAR_RIGHT_OFFSET: f32 = 10.0;
 
 pub struct OverlayView {
     state: Entity<AppState>,
@@ -23,14 +28,16 @@ impl OverlayView {
         }
     }
 
+    fn seek_bar_width(viewport_w: f32) -> f32 {
+        (viewport_w - BAR_LEFT_OFFSET - BAR_RIGHT_OFFSET).max(40.0)
+    }
+
     fn seek_from_x(&self, x: f32, viewport_w: f32, dur_ms: u64, cx: &mut Context<Self>) {
         if dur_ms == 0 {
             return;
         }
-        let bar_left_offset = 34.0_f32;
-        let bar_right_offset = 10.0_f32;
-        let bar_width = (viewport_w - bar_left_offset - bar_right_offset).max(40.0);
-        let local_x = (x - bar_left_offset).clamp(0.0, bar_width);
+        let bar_width = Self::seek_bar_width(viewport_w);
+        let local_x = (x - BAR_LEFT_OFFSET).clamp(0.0, bar_width);
         let ratio = local_x / bar_width;
         let target_ms = (ratio as f64 * dur_ms as f64) as u64;
         self.state.update(cx, |s, cx| s.seek_to(target_ms, cx));
@@ -39,7 +46,7 @@ impl OverlayView {
     fn compute_fit_font_size(text: &str, max_size: f32, avail_w: f32, avail_h: f32) -> f32 {
         const MIN_SIZE: f32 = 13.0;
         const LINE_HEIGHT_RATIO: f32 = 1.32;
-        let max_size = max_size.clamp(MIN_SIZE, 42.0);
+        let max_size = max_size.clamp(MIN_SIZE, MAX_FONT_SIZE);
 
         if text.trim().is_empty() {
             return max_size;
@@ -74,7 +81,7 @@ impl OverlayView {
         id: &'static str,
         cursor: CursorStyle,
         edge: ResizeEdge,
-        hwnd: Option<isize>,
+        hwnd: Option<WindowHandle>,
     ) -> gpui::Stateful<gpui::Div> {
         div()
             .id(id)
@@ -87,23 +94,69 @@ impl OverlayView {
                 }
             })
     }
+
+    fn side_nav_button(
+        id: &'static str,
+        label: &'static str,
+        is_left: bool,
+        state: Entity<AppState>,
+        is_prev: bool,
+    ) -> gpui::Stateful<gpui::Div> {
+        let outer = div()
+            .id(id)
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .flex()
+            .items_center();
+        let outer = if is_left {
+            outer.left(px(10.0))
+        } else {
+            outer.right(px(10.0))
+        };
+        outer.child(
+            div()
+                .w(px(28.0))
+                .h(px(28.0))
+                .rounded(px(8.0))
+                .bg(rgba(0xffffff14))
+                .hover(|s| s.bg(rgba(0xffffff33)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .text_size(px(18.0))
+                .text_color(rgba(0xf8fafcee))
+                .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
+                    cx.stop_propagation();
+                    state.update(cx, |s, cx| {
+                        if is_prev {
+                            s.prev_cue(cx);
+                        } else {
+                            s.next_cue(cx);
+                        }
+                    });
+                })
+                .child(label),
+        )
+    }
 }
 
 impl Render for OverlayView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.read(cx);
-        let is_locked = state.is_locked;
+        let is_locked = state.overlay.is_locked;
         let is_playing = state.is_playing;
-        let bg_opacity = state.bg_opacity;
-        let target_font_size = state.font_size;
-        let font_family = state.font_family.clone();
-        let text_shadow = state.text_shadow;
+        let bg_opacity = state.style.bg_opacity;
+        let target_font_size = state.style.font_size;
+        let font_family = state.style.font_family.clone();
+        let text_shadow = state.style.text_shadow;
         let has_audio = state.has_audio;
         let active_sub = state.active_subtitle.clone();
         let has_text = !active_sub.is_empty();
         let pos_ms = state.position_ms;
         let dur_ms = state.duration_ms;
-        let hwnd = state.overlay_hwnd;
+        let hwnd = state.overlay.hwnd;
 
         // When locked and no subtitle at current timestamp, render completely invisible
         if is_locked && !has_text {
@@ -153,10 +206,7 @@ impl Render for OverlayView {
             text_avail_w,
             text_avail_h,
         );
-        // Left offset (10) + play button (16) + gap (8) = 34px left, 10px right
-        let bar_left_offset = 34.0_f32;
-        let bar_right_offset = 10.0_f32;
-        let bar_width = (viewport_w - bar_left_offset - bar_right_offset).max(40.0);
+        let bar_width = Self::seek_bar_width(viewport_w);
         let filled_width = progress_ratio * bar_width;
 
         let show_seek_bar =
@@ -265,70 +315,20 @@ impl Render for OverlayView {
                     )
                     // Left/Right symmetric hover icon buttons for Prev / Next cue (no layout shift)
                     .when(show_side_nav, |el| {
-                        el.child(
-                            div()
-                                .id("overlay-prev-cue")
-                                .absolute()
-                                .left(px(10.0))
-                                .top_0()
-                                .bottom_0()
-                                .flex()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .w(px(28.0))
-                                        .h(px(28.0))
-                                        .rounded(px(8.0))
-                                        .bg(rgba(0xffffff14))
-                                        .hover(|s| s.bg(rgba(0xffffff33)))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .cursor_pointer()
-                                        .text_size(px(18.0))
-                                        .text_color(rgba(0xf8fafcee))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            move |_event, _window, cx| {
-                                                cx.stop_propagation();
-                                                prev_state.update(cx, |s, cx| s.prev_cue(cx));
-                                            },
-                                        )
-                                        .child("‹"),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("overlay-next-cue")
-                                .absolute()
-                                .right(px(10.0))
-                                .top_0()
-                                .bottom_0()
-                                .flex()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .w(px(28.0))
-                                        .h(px(28.0))
-                                        .rounded(px(8.0))
-                                        .bg(rgba(0xffffff14))
-                                        .hover(|s| s.bg(rgba(0xffffff33)))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .cursor_pointer()
-                                        .text_size(px(18.0))
-                                        .text_color(rgba(0xf8fafcee))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            move |_event, _window, cx| {
-                                                cx.stop_propagation();
-                                                next_state.update(cx, |s, cx| s.next_cue(cx));
-                                            },
-                                        )
-                                        .child("›"),
-                                ),
-                        )
+                        el.child(Self::side_nav_button(
+                            "overlay-prev-cue",
+                            "‹",
+                            true,
+                            prev_state,
+                            true,
+                        ))
+                        .child(Self::side_nav_button(
+                            "overlay-next-cue",
+                            "›",
+                            false,
+                            next_state,
+                            false,
+                        ))
                     })
                     // Bottom hover bar: micro Play/Pause icon + ultra-thin clickable progress bar
                     .when(show_seek_bar, |el| {

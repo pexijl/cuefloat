@@ -3,29 +3,42 @@ use std::path::{Path, PathBuf};
 use gpui::{Context, SharedString};
 
 use crate::audio::AudioEngine;
-use crate::config::{AppConfig, save_config};
-use crate::platform::{self, ContextMenuSnapshot};
+use crate::config::{
+    AppConfig, DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE, MIN_WINDOW_HEIGHT,
+    MIN_WINDOW_WIDTH, save_config,
+};
+use crate::platform::{self, ContextMenuAction, ContextMenuSnapshot, LogicalRect, WindowHandle};
 use crate::subtitle::loader::{find_matching_subtitle, load_subtitle_file};
 use crate::subtitle::sync::SyncCoordinator;
 
-pub struct AppState {
-    pub audio: Option<AudioEngine>,
-    pub sync: SyncCoordinator,
-    pub has_audio: bool,
-    pub is_playing: bool,
-    pub is_locked: bool,
-    pub is_overlay_visible: bool,
+#[derive(Debug, Clone)]
+pub struct SubtitleStyle {
     pub bg_opacity: f32,
     pub font_size: f32,
     pub font_family: SharedString,
     pub text_shadow: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct OverlayWindowState {
+    pub hwnd: Option<WindowHandle>,
+    pub is_locked: bool,
+    pub is_overlay_visible: bool,
+    pub pending_context_menu: bool,
+}
+
+pub struct AppState {
+    pub audio: Option<AudioEngine>,
+    pub sync: SyncCoordinator,
+    pub style: SubtitleStyle,
+    pub overlay: OverlayWindowState,
+    pub has_audio: bool,
+    pub is_playing: bool,
     pub position_ms: u64,
     pub duration_ms: u64,
     pub volume: f32,
     pub active_cue_idx: Option<usize>,
     pub active_subtitle: SharedString,
-    pub overlay_hwnd: Option<isize>,
-    pub pending_context_menu: bool,
     pub last_audio_path: Option<PathBuf>,
     pub last_subtitle_path: Option<PathBuf>,
     last_saved_config: AppConfig,
@@ -56,21 +69,25 @@ impl AppState {
         let mut state = Self {
             audio,
             sync,
+            style: SubtitleStyle {
+                bg_opacity,
+                font_size: cfg.font_size,
+                font_family: SharedString::from(cfg.font_family.clone()),
+                text_shadow: cfg.text_shadow,
+            },
+            overlay: OverlayWindowState {
+                hwnd: None,
+                is_locked: false,
+                is_overlay_visible: true,
+                pending_context_menu: false,
+            },
             has_audio: false,
             is_playing: false,
-            is_locked: false,
-            is_overlay_visible: true,
-            bg_opacity,
-            font_size: cfg.font_size,
-            font_family: SharedString::from(cfg.font_family.clone()),
-            text_shadow: cfg.text_shadow,
             position_ms: cfg.last_position_ms,
             duration_ms: 0,
             volume: cfg.volume,
             active_cue_idx: None,
             active_subtitle: SharedString::from(""),
-            overlay_hwnd: None,
-            pending_context_menu: false,
             last_audio_path: None,
             last_subtitle_path: None,
             last_saved_config: cfg.clone(),
@@ -99,10 +116,7 @@ impl AppState {
                             if let Ok(cues) = load_subtitle_file(&sub_path) {
                                 state.sync.set_cues(cues);
                                 state.last_subtitle_path = Some(sub_path);
-                                let (idx, text) = state.sync.query(state.position_ms);
-                                state.active_cue_idx = idx;
-                                state.active_subtitle =
-                                    SharedString::from(text.unwrap_or_default());
+                                state.refresh_active_subtitle();
                             }
                         }
                     }
@@ -113,28 +127,37 @@ impl AppState {
         state
     }
 
+    fn refresh_active_subtitle(&mut self) {
+        let (idx, text) = self.sync.query(self.position_ms);
+        self.active_cue_idx = idx;
+        self.active_subtitle = SharedString::from(text.unwrap_or_default());
+    }
+
     pub fn build_config_snapshot(&self) -> AppConfig {
-        let (x, y, w, h) = self
-            .overlay_hwnd
+        let rect = self
+            .overlay
+            .hwnd
             .and_then(platform::get_window_logical_bounds)
-            .unwrap_or((
-                self.last_saved_config.window_x,
-                self.last_saved_config.window_y,
-                self.last_saved_config.window_width,
-                self.last_saved_config.window_height,
-            ));
+            .unwrap_or_else(|| {
+                LogicalRect::new(
+                    self.last_saved_config.window_x,
+                    self.last_saved_config.window_y,
+                    self.last_saved_config.window_width,
+                    self.last_saved_config.window_height,
+                )
+            });
 
         AppConfig {
-            window_x: x.round(),
-            window_y: y.round(),
-            window_width: w.round().max(260.0),
-            window_height: h.round().max(56.0),
+            window_x: rect.x.round(),
+            window_y: rect.y.round(),
+            window_width: rect.width.round().max(MIN_WINDOW_WIDTH),
+            window_height: rect.height.round().max(MIN_WINDOW_HEIGHT),
             volume: (self.volume * 100.0).round() / 100.0,
-            use_capsule_bg: self.bg_opacity > 0.01,
-            bg_opacity: (self.bg_opacity * 100.0).round() / 100.0,
-            font_size: self.font_size.round().clamp(14.0, 42.0),
-            font_family: self.font_family.to_string(),
-            text_shadow: self.text_shadow,
+            use_capsule_bg: self.style.bg_opacity > 0.01,
+            bg_opacity: (self.style.bg_opacity * 100.0).round() / 100.0,
+            font_size: self.style.font_size.round().clamp(MIN_FONT_SIZE, MAX_FONT_SIZE),
+            font_family: self.style.font_family.to_string(),
+            text_shadow: self.style.text_shadow,
             subtitle_offset_ms: self.sync.offset_ms(),
             last_audio_path: self.last_audio_path.clone(),
             last_subtitle_path: self.last_subtitle_path.clone(),
@@ -187,9 +210,7 @@ impl AppState {
             Ok(cues) => {
                 self.sync.set_cues(cues);
                 self.last_subtitle_path = Some(path.to_path_buf());
-                let (idx, text) = self.sync.query(self.position_ms);
-                self.active_cue_idx = idx;
-                self.active_subtitle = SharedString::from(text.unwrap_or_default());
+                self.refresh_active_subtitle();
                 self.persist_config(false);
             }
             Err(err) => {
@@ -216,9 +237,7 @@ impl AppState {
         if let Some(ref engine) = self.audio {
             engine.seek(target_ms);
             self.position_ms = target_ms;
-            let (idx, text) = self.sync.query(target_ms);
-            self.active_cue_idx = idx;
-            self.active_subtitle = SharedString::from(text.unwrap_or_default());
+            self.refresh_active_subtitle();
         }
         cx.notify();
     }
@@ -270,13 +289,13 @@ impl AppState {
             self.active_subtitle = SharedString::from(new_text);
         }
 
-        if cue_changed || (time_changed && !self.is_locked) {
+        if cue_changed || (time_changed && !self.overlay.is_locked) {
             cx.notify();
         }
     }
 
-    pub fn set_overlay_hwnd(&mut self, hwnd: isize, cx: &mut Context<Self>) {
-        self.overlay_hwnd = Some(hwnd);
+    pub fn set_overlay_hwnd(&mut self, hwnd: WindowHandle, cx: &mut Context<Self>) {
+        self.overlay.hwnd = Some(hwnd);
         if let Err(err) = platform::setup_overlay(hwnd) {
             eprintln!("Failed to setup Windows overlay styles: {err:#}");
         }
@@ -284,7 +303,7 @@ impl AppState {
     }
 
     pub fn reset_overlay_position(&mut self, cx: &mut Context<Self>) {
-        if let Some(hwnd) = self.overlay_hwnd {
+        if let Some(hwnd) = self.overlay.hwnd {
             platform::reset_overlay_position(hwnd);
             self.set_overlay_visible(true, cx);
             self.persist_config(false);
@@ -292,9 +311,9 @@ impl AppState {
     }
 
     pub fn set_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
-        self.is_locked = locked;
-        if let Some(hwnd) = self.overlay_hwnd {
-            if let Err(err) = platform::set_click_through(hwnd, self.is_locked) {
+        self.overlay.is_locked = locked;
+        if let Some(hwnd) = self.overlay.hwnd {
+            if let Err(err) = platform::set_click_through(hwnd, self.overlay.is_locked) {
                 eprintln!("Failed to toggle click-through: {err:#}");
             }
         }
@@ -302,13 +321,13 @@ impl AppState {
     }
 
     pub fn toggle_locked(&mut self, cx: &mut Context<Self>) {
-        self.set_locked(!self.is_locked, cx);
+        self.set_locked(!self.overlay.is_locked, cx);
     }
 
     pub fn set_overlay_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        self.is_overlay_visible = visible;
-        if let Some(hwnd) = self.overlay_hwnd {
-            if let Err(err) = platform::set_overlay_visible(hwnd, self.is_overlay_visible) {
+        self.overlay.is_overlay_visible = visible;
+        if let Some(hwnd) = self.overlay.hwnd {
+            if let Err(err) = platform::set_overlay_visible(hwnd, self.overlay.is_overlay_visible) {
                 eprintln!("Failed to toggle overlay visibility: {err:#}");
             }
         }
@@ -316,7 +335,7 @@ impl AppState {
     }
 
     pub fn toggle_overlay_visible(&mut self, cx: &mut Context<Self>) {
-        self.set_overlay_visible(!self.is_overlay_visible, cx);
+        self.set_overlay_visible(!self.overlay.is_overlay_visible, cx);
     }
 
     pub fn adjust_offset_ms(&mut self, delta_ms: i64, cx: &mut Context<Self>) {
@@ -326,53 +345,73 @@ impl AppState {
 
     pub fn set_offset_ms(&mut self, offset_ms: i64, cx: &mut Context<Self>) {
         self.sync.set_offset_ms(offset_ms);
-        let (idx, text) = self.sync.query(self.position_ms);
-        self.active_cue_idx = idx;
-        self.active_subtitle = SharedString::from(text.unwrap_or_default());
+        self.refresh_active_subtitle();
         self.persist_config(false);
         cx.notify();
     }
 
     pub fn adjust_font_size(&mut self, delta: f32, cx: &mut Context<Self>) {
-        self.font_size = (self.font_size + delta).clamp(14.0, 42.0);
+        self.style.font_size = (self.style.font_size + delta).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
         self.persist_config(false);
         cx.notify();
     }
 
     pub fn set_font_size(&mut self, size: f32, cx: &mut Context<Self>) {
-        self.font_size = size.clamp(14.0, 42.0);
+        self.style.font_size = size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
         self.persist_config(false);
         cx.notify();
     }
 
     pub fn set_font_family(&mut self, family: &'static str, cx: &mut Context<Self>) {
-        self.font_family = SharedString::from(family);
+        self.style.font_family = SharedString::from(family);
         self.persist_config(false);
         cx.notify();
     }
 
     pub fn toggle_text_shadow(&mut self, cx: &mut Context<Self>) {
-        self.text_shadow = !self.text_shadow;
+        self.style.text_shadow = !self.style.text_shadow;
         self.persist_config(false);
         cx.notify();
     }
 
     pub fn set_bg_opacity(&mut self, opacity: f32, cx: &mut Context<Self>) {
-        self.bg_opacity = opacity.clamp(0.0, 1.0);
+        self.style.bg_opacity = opacity.clamp(0.0, 1.0);
         self.persist_config(false);
         cx.notify();
     }
 
-    pub fn request_context_menu(&mut self) {
-        self.pending_context_menu = true;
+    pub fn apply_context_menu_action(&mut self, action: ContextMenuAction, cx: &mut Context<Self>) {
+        match action {
+            ContextMenuAction::TogglePlay => self.toggle_playing(cx),
+            ContextMenuAction::PrevCue => self.prev_cue(cx),
+            ContextMenuAction::NextCue => self.next_cue(cx),
+            ContextMenuAction::VolumeUp => self.adjust_volume(0.1, cx),
+            ContextMenuAction::VolumeDown => self.adjust_volume(-0.1, cx),
+            ContextMenuAction::OffsetDelta(delta) => self.adjust_offset_ms(delta, cx),
+            ContextMenuAction::OffsetReset => self.set_offset_ms(0, cx),
+            ContextMenuAction::FontSizeDelta(delta) => self.adjust_font_size(delta, cx),
+            ContextMenuAction::FontSizeReset => self.set_font_size(DEFAULT_FONT_SIZE, cx),
+            ContextMenuAction::SetFontFamily(family) => self.set_font_family(family, cx),
+            ContextMenuAction::ToggleTextShadow => self.toggle_text_shadow(cx),
+            ContextMenuAction::SetBgOpacity(opacity) => self.set_bg_opacity(opacity, cx),
+            ContextMenuAction::LockOverlay => self.set_locked(true, cx),
+            ContextMenuAction::HideOverlay => self.set_overlay_visible(false, cx),
+            ContextMenuAction::OpenAudio
+            | ContextMenuAction::OpenSubtitle
+            | ContextMenuAction::Quit => {}
+        }
     }
 
-    pub fn take_pending_context_menu(&mut self) -> Option<(isize, ContextMenuSnapshot)> {
-        if !self.pending_context_menu {
+    pub fn request_context_menu(&mut self) {
+        self.overlay.pending_context_menu = true;
+    }
+
+    pub fn take_pending_context_menu(&mut self) -> Option<(WindowHandle, ContextMenuSnapshot)> {
+        if !self.overlay.pending_context_menu {
             return None;
         }
-        self.pending_context_menu = false;
-        let hwnd = self.overlay_hwnd?;
+        self.overlay.pending_context_menu = false;
+        let hwnd = self.overlay.hwnd?;
         Some((
             hwnd,
             ContextMenuSnapshot {
@@ -380,10 +419,10 @@ impl AppState {
                 is_playing: self.is_playing,
                 volume_pct: (self.volume * 100.0).round() as u32,
                 subtitle_offset_ms: self.sync.offset_ms(),
-                font_size: self.font_size,
-                font_family: self.font_family.to_string(),
-                text_shadow: self.text_shadow,
-                bg_opacity: self.bg_opacity,
+                font_size: self.style.font_size,
+                font_family: self.style.font_family.to_string(),
+                text_shadow: self.style.text_shadow,
+                bg_opacity: self.style.bg_opacity,
             },
         ))
     }

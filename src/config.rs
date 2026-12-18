@@ -4,6 +4,15 @@ use anyhow::{Context, Result};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
+pub const MIN_WINDOW_WIDTH: f32 = 260.0;
+pub const MIN_WINDOW_HEIGHT: f32 = 56.0;
+pub const DEFAULT_WINDOW_WIDTH: f32 = 860.0;
+pub const DEFAULT_WINDOW_HEIGHT: f32 = 92.0;
+
+pub const MIN_FONT_SIZE: f32 = 14.0;
+pub const MAX_FONT_SIZE: f32 = 42.0;
+pub const DEFAULT_FONT_SIZE: f32 = 22.0;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -28,12 +37,12 @@ impl Default for AppConfig {
         Self {
             window_x: 260.0,
             window_y: 680.0,
-            window_width: 860.0,
-            window_height: 92.0,
+            window_width: DEFAULT_WINDOW_WIDTH,
+            window_height: DEFAULT_WINDOW_HEIGHT,
             volume: 0.8,
             use_capsule_bg: true,
             bg_opacity: 0.8,
-            font_size: 22.0,
+            font_size: DEFAULT_FONT_SIZE,
             font_family: String::new(),
             text_shadow: true,
             subtitle_offset_ms: 0,
@@ -57,11 +66,11 @@ pub fn load_config() -> AppConfig {
     };
     match toml::from_str::<AppConfig>(&content) {
         Ok(mut cfg) => {
-            cfg.window_width = cfg.window_width.max(260.0);
-            cfg.window_height = cfg.window_height.max(56.0);
+            cfg.window_width = cfg.window_width.max(MIN_WINDOW_WIDTH);
+            cfg.window_height = cfg.window_height.max(MIN_WINDOW_HEIGHT);
             cfg.volume = cfg.volume.clamp(0.0, 1.0);
             cfg.bg_opacity = cfg.bg_opacity.clamp(0.0, 1.0);
-            cfg.font_size = cfg.font_size.clamp(14.0, 42.0);
+            cfg.font_size = cfg.font_size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
             cfg
         }
         Err(err) => {
