@@ -34,6 +34,8 @@ pub struct AppState {
     pub overlay: OverlayWindowState,
     pub has_audio: bool,
     pub is_playing: bool,
+    pub is_ended: bool,
+    pub loop_playback: bool,
     pub position_ms: u64,
     pub duration_ms: u64,
     pub volume: f32,
@@ -49,6 +51,7 @@ impl AppState {
         let audio = match AudioEngine::new() {
             Ok(engine) => {
                 engine.set_volume(cfg.volume);
+                engine.set_looping(cfg.loop_playback);
                 Some(engine)
             }
             Err(err) => {
@@ -83,6 +86,8 @@ impl AppState {
             },
             has_audio: false,
             is_playing: false,
+            is_ended: false,
+            loop_playback: cfg.loop_playback,
             position_ms: cfg.last_position_ms,
             duration_ms: 0,
             volume: cfg.volume,
@@ -159,6 +164,7 @@ impl AppState {
             font_family: self.style.font_family.to_string(),
             text_shadow: self.style.text_shadow,
             subtitle_offset_ms: self.sync.offset_ms(),
+            loop_playback: self.loop_playback,
             last_audio_path: self.last_audio_path.clone(),
             last_subtitle_path: self.last_subtitle_path.clone(),
             last_position_ms: self.position_ms,
@@ -183,6 +189,7 @@ impl AppState {
                 Ok(()) => {
                     self.has_audio = true;
                     self.is_playing = true;
+                    self.is_ended = false;
                     self.position_ms = 0;
                     self.duration_ms = engine.duration_ms();
                     self.last_audio_path = Some(path.to_path_buf());
@@ -221,15 +228,36 @@ impl AppState {
     }
 
     pub fn toggle_playing(&mut self, cx: &mut Context<Self>) {
+        let mut restarted = false;
         if let Some(ref engine) = self.audio {
             if engine.is_playing() {
                 engine.pause();
                 self.is_playing = false;
             } else {
+                let at_end = engine.is_ended()
+                    || (self.duration_ms > 0 && self.position_ms >= self.duration_ms);
+                if at_end {
+                    engine.seek(0);
+                    self.position_ms = 0;
+                    self.is_ended = false;
+                    restarted = true;
+                }
                 engine.play();
                 self.is_playing = true;
             }
         }
+        if restarted {
+            self.refresh_active_subtitle();
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_loop_playback(&mut self, cx: &mut Context<Self>) {
+        self.loop_playback = !self.loop_playback;
+        if let Some(ref engine) = self.audio {
+            engine.set_looping(self.loop_playback);
+        }
+        self.persist_config(false);
         cx.notify();
     }
 
@@ -237,6 +265,7 @@ impl AppState {
         if let Some(ref engine) = self.audio {
             engine.seek(target_ms);
             self.position_ms = target_ms;
+            self.is_ended = false;
             self.refresh_active_subtitle();
         }
         cx.notify();
@@ -271,6 +300,7 @@ impl AppState {
         let pos = engine.position_ms();
         let dur = engine.duration_ms();
         let playing = engine.is_playing();
+        let ended = engine.is_ended();
 
         let (idx, text_opt) = self.sync.query(pos);
         let new_text = text_opt.unwrap_or_default();
@@ -278,11 +308,13 @@ impl AppState {
         let cue_changed = idx != self.active_cue_idx || new_text != self.active_subtitle.as_ref();
         let time_changed = (pos / 200) != (self.position_ms / 200)
             || dur != self.duration_ms
-            || playing != self.is_playing;
+            || playing != self.is_playing
+            || ended != self.is_ended;
 
         self.position_ms = pos;
         self.duration_ms = dur;
         self.is_playing = playing;
+        self.is_ended = ended;
 
         if cue_changed {
             self.active_cue_idx = idx;
@@ -383,6 +415,7 @@ impl AppState {
     pub fn apply_context_menu_action(&mut self, action: ContextMenuAction, cx: &mut Context<Self>) {
         match action {
             ContextMenuAction::TogglePlay => self.toggle_playing(cx),
+            ContextMenuAction::ToggleLoop => self.toggle_loop_playback(cx),
             ContextMenuAction::PrevCue => self.prev_cue(cx),
             ContextMenuAction::NextCue => self.next_cue(cx),
             ContextMenuAction::VolumeUp => self.adjust_volume(0.1, cx),
@@ -417,6 +450,8 @@ impl AppState {
             ContextMenuSnapshot {
                 has_audio: self.has_audio,
                 is_playing: self.is_playing,
+                is_ended: self.is_ended,
+                loop_playback: self.loop_playback,
                 volume_pct: (self.volume * 100.0).round() as u32,
                 subtitle_offset_ms: self.sync.offset_ms(),
                 font_size: self.style.font_size,

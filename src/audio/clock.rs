@@ -7,6 +7,8 @@ pub struct PlaybackClock {
     duration_ms: AtomicU64,
     seek_epoch: AtomicU64,
     is_playing: AtomicBool,
+    is_looping: AtomicBool,
+    is_ended: AtomicBool,
     volume_bits: AtomicU32,
 }
 
@@ -19,6 +21,8 @@ impl PlaybackClock {
             duration_ms: AtomicU64::new(0),
             seek_epoch: AtomicU64::new(0),
             is_playing: AtomicBool::new(false),
+            is_looping: AtomicBool::new(true),
+            is_ended: AtomicBool::new(false),
             volume_bits: AtomicU32::new(0.8_f32.to_bits()),
         }
     }
@@ -73,6 +77,22 @@ impl PlaybackClock {
 
     pub fn set_playing(&self, playing: bool) {
         self.is_playing.store(playing, Ordering::Release);
+    }
+
+    pub fn is_looping(&self) -> bool {
+        self.is_looping.load(Ordering::Acquire)
+    }
+
+    pub fn set_looping(&self, looping: bool) {
+        self.is_looping.store(looping, Ordering::Release);
+    }
+
+    pub fn is_ended(&self) -> bool {
+        self.is_ended.load(Ordering::Acquire)
+    }
+
+    pub fn set_ended(&self, ended: bool) {
+        self.is_ended.store(ended, Ordering::Release);
     }
 
     pub fn volume(&self) -> f32 {

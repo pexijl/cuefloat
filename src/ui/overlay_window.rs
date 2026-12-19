@@ -189,6 +189,7 @@ impl Render for OverlayView {
         let state = self.state.read(cx);
         let is_locked = state.overlay.is_locked;
         let is_playing = state.is_playing;
+        let is_ended = state.is_ended;
         let bg_opacity = state.style.bg_opacity;
         let target_font_size = state.style.font_size;
         let font_family = state.style.font_family.clone();
@@ -205,7 +206,9 @@ impl Render for OverlayView {
             return div().id("overlay-root").size_full().bg(transparent_black());
         }
 
-        let display_text = if has_text {
+        let display_text = if !is_locked && is_ended {
+            SharedString::from("播放已结束 · 点击 ↻ 重新播放")
+        } else if has_text {
             active_sub
         } else if !has_audio {
             SharedString::from("CueFloat · 右键选择音频开始播放")
@@ -419,7 +422,13 @@ impl Render for OverlayView {
                                                     .update(cx, |s, cx| s.toggle_playing(cx));
                                             },
                                         )
-                                        .child(if is_playing { "⏸" } else { "▶" }),
+                                        .child(if is_playing {
+                                            "⏸"
+                                        } else if is_ended {
+                                            "↻"
+                                        } else {
+                                            "▶"
+                                        }),
                                 )
                                 .child(
                                     div()

@@ -17,6 +17,7 @@ const CMD_PREV_CUE: usize = 1004;
 const CMD_NEXT_CUE: usize = 1005;
 const CMD_VOL_UP: usize = 1006;
 const CMD_VOL_DOWN: usize = 1007;
+const CMD_TOGGLE_LOOP: usize = 1008;
 const CMD_LOCK: usize = 1009;
 const CMD_HIDE: usize = 1010;
 const CMD_QUIT: usize = 1011;
@@ -140,9 +141,22 @@ pub fn show_context_menu(
         add_item(
             hmenu,
             CMD_TOGGLE_PLAY,
-            if snapshot.is_playing { "暂停播放" } else { "继续播放" },
+            if snapshot.is_playing {
+                "暂停播放"
+            } else if snapshot.is_ended {
+                "重新播放"
+            } else {
+                "继续播放"
+            },
             snapshot.has_audio,
             false,
+        );
+        add_item(
+            hmenu,
+            CMD_TOGGLE_LOOP,
+            "单曲循环",
+            true,
+            snapshot.loop_playback,
         );
         add_item(hmenu, CMD_PREV_CUE, "上一句", snapshot.has_audio, false);
         add_item(hmenu, CMD_NEXT_CUE, "下一句", snapshot.has_audio, false);
@@ -197,6 +211,7 @@ pub fn show_context_menu(
             CMD_OPEN_AUDIO => Some(ContextMenuAction::OpenAudio),
             CMD_OPEN_SUB => Some(ContextMenuAction::OpenSubtitle),
             CMD_TOGGLE_PLAY => Some(ContextMenuAction::TogglePlay),
+            CMD_TOGGLE_LOOP => Some(ContextMenuAction::ToggleLoop),
             CMD_PREV_CUE => Some(ContextMenuAction::PrevCue),
             CMD_NEXT_CUE => Some(ContextMenuAction::NextCue),
             CMD_VOL_UP => Some(ContextMenuAction::VolumeUp),

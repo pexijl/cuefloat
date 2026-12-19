@@ -178,6 +178,7 @@ impl AudioEngine {
         let epoch = self.clock.bump_seek_epoch();
         self.clock.reset_position(0);
         self.clock.set_duration_ms(0);
+        self.clock.set_ended(false);
         self.clock.set_playing(true);
         self.cmd_tx
             .send(AudioCommand::Load {
@@ -193,6 +194,7 @@ impl AudioEngine {
         let epoch = self.clock.bump_seek_epoch();
         self.clock.reset_position(start_ms);
         self.clock.set_duration_ms(0);
+        self.clock.set_ended(false);
         self.clock.set_playing(false);
         self.cmd_tx
             .send(AudioCommand::Load {
@@ -215,6 +217,14 @@ impl AudioEngine {
         self.clock.is_playing()
     }
 
+    pub fn is_ended(&self) -> bool {
+        self.clock.is_ended()
+    }
+
+    pub fn set_looping(&self, looping: bool) {
+        self.clock.set_looping(looping);
+    }
+
     pub fn seek(&self, position_ms: u64) {
         let dur = self.clock.duration_ms();
         let clamped = if dur > 0 {
@@ -224,6 +234,7 @@ impl AudioEngine {
         };
         let epoch = self.clock.bump_seek_epoch();
         self.clock.reset_position(clamped);
+        self.clock.set_ended(false);
         let _ = self.cmd_tx.send(AudioCommand::Seek {
             target_ms: clamped,
             epoch,
@@ -464,6 +475,11 @@ fn decoder_loop(
             continue;
         };
 
+        if clock.is_ended() {
+            thread::sleep(Duration::from_millis(20));
+            continue;
+        }
+
         if prod.vacant_len() < out_channels * 2048 {
             thread::sleep(Duration::from_millis(5));
             continue;
@@ -474,7 +490,15 @@ fn decoder_loop(
             Ok(Some(pkt)) => pkt,
             Ok(None) => {
                 if prod.is_empty() {
-                    clock.set_playing(false);
+                    if clock.is_looping() {
+                        track.seek_to(0, &clock);
+                        clock.set_ended(false);
+                        clock.set_playing(true);
+                        continue;
+                    } else {
+                        clock.set_playing(false);
+                        clock.set_ended(true);
+                    }
                 }
                 thread::sleep(Duration::from_millis(20));
                 continue;
@@ -487,7 +511,15 @@ fn decoder_loop(
                 );
                 if is_eof {
                     if prod.is_empty() {
-                        clock.set_playing(false);
+                        if clock.is_looping() {
+                            track.seek_to(0, &clock);
+                            clock.set_ended(false);
+                            clock.set_playing(true);
+                            continue;
+                        } else {
+                            clock.set_playing(false);
+                            clock.set_ended(true);
+                        }
                     }
                     thread::sleep(Duration::from_millis(20));
                 } else {

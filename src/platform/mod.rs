@@ -51,6 +51,7 @@ pub enum ContextMenuAction {
     OpenAudio,
     OpenSubtitle,
     TogglePlay,
+    ToggleLoop,
     PrevCue,
     NextCue,
     VolumeUp,
@@ -71,6 +72,8 @@ pub enum ContextMenuAction {
 pub struct ContextMenuSnapshot {
     pub has_audio: bool,
     pub is_playing: bool,
+    pub is_ended: bool,
+    pub loop_playback: bool,
     pub volume_pct: u32,
     pub subtitle_offset_ms: i64,
     pub font_size: f32,
